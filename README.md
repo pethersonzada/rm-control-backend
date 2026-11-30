@@ -82,3 +82,7 @@ Para XLSX com cabeçalhos diferentes, informe a aba e o campo multipart opcional
 - `GET /admin/diagnostics`: contadores e tempo médio por processo desde a inicialização, sem dados de requisição. Render Free pode suspender/reiniciar o processo. Não constitui monitoramento persistente nem alerta de SLA.
 
 Ambiente atual exclusivamente sintético. Antes de dados reais, obtenha autorização da empresa, provisione banco e serviço separados e credenciais próprias; configure CORS e CSP apenas para o domínio respectivo, migre banco vazio e teste isolamento. Não reutilize a base compartilhada de homologação nem copie dados de produção para testes. Não configure valores, feriados, conversões ou integrações oficiais sem referência operacional validada.
+
+## Diagnóstico rápido de disponibilidade
+
+Consulte `/health` e `/ready` separadamente. Uma resposta 200 de saúde não garante prontidão operacional. Se a prontidão retornar 503, confira o modo configurado, a conectividade com o banco e o estado das migrações no ambiente autorizado. Não publique URLs com credenciais nem execute migrações em produção como tentativa de diagnóstico.
