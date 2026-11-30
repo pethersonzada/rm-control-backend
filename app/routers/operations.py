@@ -29,6 +29,7 @@ class Filters(BaseModel):
     from_date: date | None = None
     to_date: date | None = None
     include_tests: bool = False
+    queue: Literal["", "pending", "oldest", "overdue", "missing"] = ""
     order: Literal["id", "code_asc", "code_desc"] = "id"
 
 
@@ -66,9 +67,11 @@ def change_status(
 
 
 @router.get("/summary")
-def summary(principal: Principal, engine: Database, request: Request):
+def summary(principal: Principal, engine: Database, request: Request, store: Annotated[str, Query(max_length=200)] = ""):
+    if store:
+        require_store(principal, store)
     from app.routers.policies import effective_calendar
-    return operations.totals(engine, principal, effective_calendar(engine, principal.organization, request.app.state.settings.calendars.get(principal.organization)))
+    return operations.totals(engine, principal, effective_calendar(engine, principal.organization, request.app.state.settings.calendars.get(principal.organization)), store)
 
 
 @router.post("/inventory/reconcile")

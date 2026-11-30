@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import Identity, store_key
 from app.models import AuditEvent, ImportBatch, NativeTicket, Occurrence, OccurrenceInvoice, OccurrenceItem
 from app.schemas import Record
+from app.services.deadlines import PENDING, overdue_cutoff
 
 
 def scoped(principal: Identity):
@@ -17,19 +18,36 @@ def scoped(principal: Identity):
     )
 
 
+def sortable_date(column):
+    return cast(func.substr(column, 7, 4), String) + "-" + cast(func.substr(column, 4, 2), String) + "-" + cast(func.substr(column, 1, 2), String)
+
+
+def has_missing_value():
+    return Occurrence.items.any(OccurrenceItem.total.is_(None))
+
+
 def page(session: Session, principal: Identity, limit: int, cursor: int, filters, calendar):
     query = scoped(principal)
     if filters.store:
         query = query.where(Occurrence.store == store_key(filters.store))
     if filters.status:
         query = query.where(Occurrence.status == filters.status)
+    if filters.queue in {"pending", "oldest", "overdue"}:
+        query = query.where(Occurrence.status.in_(PENDING))
+    if filters.queue == "missing":
+        query = query.where(has_missing_value())
+    if filters.queue == "overdue":
+        if calendar is None:
+            return {"records": [], "next_cursor": None}
+        date_key = sortable_date(getattr(Occurrence, calendar.start_field))
+        query = query.where(func.length(date_key) == 10, date_key <= overdue_cutoff(calendar).isoformat())
     if filters.reason:
         query = query.where(func.lower(Occurrence.reason) == filters.reason.lower())
     if not filters.include_tests:
         query = query.where(Occurrence.is_test.is_not(True))
     if filters.from_date or filters.to_date:
         column = Occurrence.received_at if filters.date_field == "received" else Occurrence.included_at
-        date_key = cast(func.substr(column, 7, 4), String) + "-" + cast(func.substr(column, 4, 2), String) + "-" + cast(func.substr(column, 1, 2), String)
+        date_key = sortable_date(column)
         if filters.from_date:
             query = query.where(date_key >= filters.from_date.isoformat())
         if filters.to_date:
@@ -45,7 +63,15 @@ def page(session: Session, principal: Identity, limit: int, cursor: int, filters
                 func.lower(OccurrenceItem.description).contains(search, autoescape=True),
             )),
         ))
-    if filters.order == "id":
+    if filters.queue == "oldest":
+        sort_date = func.coalesce(func.nullif(sortable_date(Occurrence.received_at), "--"), "9999-12-31")
+        query = query.order_by(sort_date, Occurrence.id)
+        if cursor:
+            position = session.execute(scoped(principal).with_only_columns(sort_date, Occurrence.id).where(Occurrence.id == cursor)).first()
+            if position is None:
+                return {"records": [], "next_cursor": None}
+            query = query.where(tuple_(sort_date, Occurrence.id) > tuple(position))
+    elif filters.order == "id":
         query = query.where(Occurrence.id > cursor).order_by(Occurrence.id)
     else:
         sort_fields = (func.length(Occurrence.code), Occurrence.code, Occurrence.id)

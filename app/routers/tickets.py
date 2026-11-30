@@ -175,6 +175,8 @@ def report_date(value):
 
 @router.get("/reports/chamados.xlsx")
 def export_workbook(principal: Principal, request: Request, filters: Annotated[Filters, Depends()], engine=Depends(database)):
+    from app.routers.policies import effective_calendar
+    calendar = effective_calendar(engine, principal.organization, request.app.state.settings.calendars.get(principal.organization))
     if filters.store:
         require_store(principal, filters.store)
     if filters.from_date and filters.to_date and filters.from_date > filters.to_date:
@@ -199,7 +201,7 @@ def export_workbook(principal: Principal, request: Request, filters: Annotated[F
                 if engine.dialect.name == "postgresql":
                     session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
                 while cursor is not None:
-                    page = occurrences.page(session, principal, 20, cursor, filters, None)
+                    page = occurrences.page(session, principal, 20, cursor, filters, calendar)
                     for record in page["records"]:
                         notes = "; ".join(f"{n['number']}/{n['series']}" for n in record["invoices"])
                         for item in record["items"] or [{}]:

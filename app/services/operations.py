@@ -12,7 +12,7 @@ from app.parser import STATUSES
 from app.repositories import occurrences
 from app.security import require_store
 
-PENDING = {"AGU. ANALISE", "AGU. RECONFERENCIA", "EM ANALISE", "PENDENTE", "FORA DO PRAZO"}
+from app.services.deadlines import PENDING, overdue_cutoff
 
 
 def normalized(value):
@@ -21,12 +21,14 @@ def normalized(value):
     ).split())
 
 
-def totals(engine, principal, calendar=None):
+def totals(engine, principal, calendar=None, store=""):
     columns = (OccurrenceItem.total, Occurrence.reason)
     scoped = (
         Occurrence.organization == principal.organization, Occurrence.store.in_(principal.stores),
         or_(Occurrence.is_test.is_(None), Occurrence.is_test.is_(False)),
     )
+    if store:
+        scoped += (Occurrence.store == store_key(store),)
     result = {reason: Decimal("0") for reason in ("FALTA", "SOBRA", "AVARIA")}
     missing = 0
     signed = False
@@ -54,21 +56,22 @@ def totals(engine, principal, calendar=None):
                 if value is not None:
                     financial[key] = (financial[key] or Decimal("0")) + value
                     financial_counts[key] += 1
+        missing_tickets = session.scalar(select(func.count()).select_from(Occurrence).where(
+            *scoped, occurrences.has_missing_value()
+        ))
         if calendar:
-            from app.services.deadlines import deadline
-            from datetime import datetime
-            today = datetime.now(calendar.timezone).date()
-            deadlines = {"within": 0, "overdue": 0, "missing_date": 0}
-            field = getattr(Occurrence, calendar.start_field)
-            for status, value in session.execute(select(Occurrence.status, field).where(*scoped).execution_options(yield_per=500)):
-                if normalized(status) not in PENDING:
-                    continue
-                due = deadline({calendar.start_field: value}, calendar, today)
-                key = "missing_date" if not due else "overdue" if due["deadline_passed"] else "within"
-                deadlines[key] += 1
+            date_key = occurrences.sortable_date(getattr(Occurrence, calendar.start_field))
+            scoped_pending = (*scoped, Occurrence.status.in_(PENDING))
+            known = func.length(date_key) == 10
+            overdue = session.scalar(select(func.count()).select_from(Occurrence).where(
+                *scoped_pending, known, date_key <= overdue_cutoff(calendar).isoformat()
+            ))
+            dated = session.scalar(select(func.count()).select_from(Occurrence).where(*scoped_pending, known))
+            pending_count = sum(status_counts.get(status, 0) for status in PENDING)
+            deadlines = {"overdue": overdue, "within": dated - overdue, "missing_date": pending_count - dated}
     return {
         "occurrences": count, "items_without_value": missing, "status_counts": status_counts,
-        "items_unknown_reason": unknown_reason, "deadline_counts": deadlines,
+        "tickets_without_value": missing_tickets, "items_unknown_reason": unknown_reason, "deadline_counts": deadlines,
         "totals_by_reason": {reason: format(value, "f") for reason, value in result.items()},
         "net_reported": None if signed or unknown_reason else format(result["SOBRA"] - result["FALTA"] - result["AVARIA"], "f"),
         **{key: format(value,"f") if value is not None else None for key,value in financial.items()},

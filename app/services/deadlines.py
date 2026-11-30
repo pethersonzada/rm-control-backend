@@ -3,6 +3,19 @@ from datetime import datetime, timedelta
 from app.config import Calendar
 
 
+PENDING = {"AGU. ANALISE", "AGU. RECONFERENCIA", "EM ANALISE", "PENDENTE", "FORA DO PRAZO"}
+
+
+def overdue_cutoff(calendar: Calendar, today=None):
+    """Latest starting date whose deadline has already passed."""
+    current = (today or datetime.now(calendar.timezone).date()) - timedelta(days=1)
+    for _ in range(calendar.days):
+        while current.weekday() >= 5 or current in calendar.holidays:
+            current -= timedelta(days=1)
+        current -= timedelta(days=1)
+    return current
+
+
 def deadline(record: dict, calendar: Calendar, today=None):
     source = record[calendar.start_field]
     if not source:
