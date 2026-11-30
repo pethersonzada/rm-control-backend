@@ -10,3 +10,6 @@ __pycache__/
 *.csv
 .env.*
 !.env.example
+.coverage
+.coverage.*
+htmlcov/
