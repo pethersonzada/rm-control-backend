@@ -60,9 +60,9 @@ def totals(engine, principal, calendar=None, store=""):
             *scoped, occurrences.has_missing_value()
         ))
         if calendar:
-            date_key = occurrences.sortable_date(getattr(Occurrence, calendar.start_field))
+            date_key = occurrences.valid_sortable_date(getattr(Occurrence, calendar.start_field))
             scoped_pending = (*scoped, Occurrence.status.in_(PENDING))
-            known = func.length(date_key) == 10
+            known = date_key.is_not(None)
             overdue = session.scalar(select(func.count()).select_from(Occurrence).where(
                 *scoped_pending, known, date_key <= overdue_cutoff(calendar).isoformat()
             ))

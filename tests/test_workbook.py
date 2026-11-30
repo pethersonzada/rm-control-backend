@@ -121,7 +121,7 @@ def test_operational_queues_and_store_scope(workspace):
     records = [
         {**deepcopy(RECORD), "code": "92001", "received_at": "10/01/2026"},
         {**deepcopy(RECORD), "code": "92002", "received_at": "08/01/2026"},
-        {**deepcopy(RECORD), "code": "92003", "received_at": None},
+        {**deepcopy(RECORD), "code": "92003", "received_at": "30/02/2026"},
         {**deepcopy(RECORD), "code": "92004", "status": "APROVADO", "destination": "003-EXEMPLO"},
     ]
     records[1]["items"][0]["total"] = "0"

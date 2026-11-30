@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import String, cast, func, or_, select, text, tuple_
+from sqlalchemy import Integer, String, and_, case, cast, func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -22,6 +22,31 @@ def sortable_date(column):
     return cast(func.substr(column, 7, 4), String) + "-" + cast(func.substr(column, 4, 2), String) + "-" + cast(func.substr(column, 1, 2), String)
 
 
+def valid_sortable_date(column):
+    """Validate the date prefix from legacy records without casting malformed input."""
+    prefix = func.substr(column, 1, 10)
+    residue = prefix
+    for digit in "0123456789":
+        residue = func.replace(residue, digit, "")
+    shape = and_(
+        func.length(prefix) == 10,
+        func.substr(prefix, 3, 1) == "/",
+        func.substr(prefix, 6, 1) == "/",
+        residue == "//",
+    )
+    year = cast(func.substr(prefix, 7, 4), Integer)
+    month = cast(func.substr(prefix, 4, 2), Integer)
+    day = cast(func.substr(prefix, 1, 2), Integer)
+    leap = and_(year % 4 == 0, or_(year % 100 != 0, year % 400 == 0))
+    last_day = case(
+        (month == 2, case((leap, 29), else_=28)),
+        (month.in_([4, 6, 9, 11]), 30),
+        else_=31,
+    )
+    known = case((shape, and_(year > 0, month.between(1, 12), day.between(1, last_day))), else_=False)
+    return case((known, sortable_date(column)))
+
+
 def has_missing_value():
     return Occurrence.items.any(OccurrenceItem.total.is_(None))
 
@@ -39,8 +64,8 @@ def page(session: Session, principal: Identity, limit: int, cursor: int, filters
     if filters.queue == "overdue":
         if calendar is None:
             return {"records": [], "next_cursor": None}
-        date_key = sortable_date(getattr(Occurrence, calendar.start_field))
-        query = query.where(func.length(date_key) == 10, date_key <= overdue_cutoff(calendar).isoformat())
+        date_key = valid_sortable_date(getattr(Occurrence, calendar.start_field))
+        query = query.where(date_key <= overdue_cutoff(calendar).isoformat())
     if filters.reason:
         query = query.where(func.lower(Occurrence.reason) == filters.reason.lower())
     if not filters.include_tests:
@@ -64,7 +89,7 @@ def page(session: Session, principal: Identity, limit: int, cursor: int, filters
             )),
         ))
     if filters.queue == "oldest":
-        sort_date = func.coalesce(func.nullif(sortable_date(Occurrence.received_at), "--"), "9999-12-31")
+        sort_date = func.coalesce(valid_sortable_date(Occurrence.received_at), "9999-12-31")
         query = query.order_by(sort_date, Occurrence.id)
         if cursor:
             position = session.execute(scoped(principal).with_only_columns(sort_date, Occurrence.id).where(Occurrence.id == cursor)).first()
