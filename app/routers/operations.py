@@ -95,7 +95,7 @@ def history(
             raise HTTPException(404, "Chamado não encontrado.")
         query = select(AuditEvent).where(
             AuditEvent.organization == principal.organization,
-            AuditEvent.store == row.store, AuditEvent.occurrence_id == row.id,
+            AuditEvent.occurrence_id == row.id,
         )
         if cursor:
             query = query.where(AuditEvent.id < cursor)

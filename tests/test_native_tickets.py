@@ -57,15 +57,23 @@ def test_stores_and_access_queue(workspace, monkeypatch):
     client, engine = workspace
     client.app.state.settings = replace(client.app.state.settings, firebase_project_id=PROJECT)
     monkeypatch.setattr(security, "verify_uid", lambda token, project: token.split(".")[1])
-    def auth(uid):
-        return {"Authorization": f"Bearer x.{uid}.x"}
+    monkeypatch.setattr(security, "verify_claims", lambda token, project: {
+        "sub": token.split(".")[1], "email": token.split(".")[1] + "@example.invalid",
+        "email_verified": token.endswith(".verified"), "iat": 2 if token.endswith(".verified") else 1,
+    })
+    def auth(uid, *, verified=False):
+        return {"Authorization": f"Bearer x.{uid}." + ("verified" if verified else "x")}
     bootstrap(engine, PROJECT, "alpha", "owner", {"2"})
     owner = auth("owner")
     pending = auth("pending-user")
     assert client.get("/me", headers=pending).status_code == 403
     assert client.post("/access/request", headers=pending).json()["status"] == "pending"
     assert client.post("/access/request", headers=pending).json()["status"] == "pending"
-    assert len(client.get("/admin/access-requests", headers=owner).json()) == 1
+    assert client.get("/admin/access-requests", headers=owner).json()[0]["email"] is None
+    assert client.post("/access/request", headers=auth("pending-user", verified=True),
+                       json={"email": "forged@example.invalid"}).status_code == 200
+    assert client.post("/access/request", headers=pending).status_code == 200
+    assert client.get("/admin/access-requests", headers=owner).json()[0]["email"] == "pending-user@example.invalid"
     store = {"code": "007", "name": "Loja sintética", "active": True}
     assert client.put("/admin/stores", headers=pending, json=store).status_code == 403
     assert client.put("/admin/stores", headers=owner, json=store).json()["code"] == "7"
@@ -85,3 +93,29 @@ def test_stores_and_access_queue(workspace, monkeypatch):
     assert client.post("/admin/access-requests/another-user/reject", headers=owner).status_code == 200
     assert client.post("/access/request", headers=rejected).json()["status"] == "rejected"
     assert client.get("/me", headers=rejected).status_code == 403
+
+
+
+def test_store_code_change_preserves_scope_and_history(workspace, monkeypatch):
+    client, engine = workspace
+    client.app.state.settings = replace(client.app.state.settings, firebase_project_id=PROJECT)
+    monkeypatch.setattr(security, "verify_uid", lambda token, project: token.split(".")[1])
+    bootstrap(engine, PROJECT, "alpha", "owner", {"2", "3"})
+    bootstrap(engine, PROJECT, "beta", "other", {"3"})
+    owner = {"Authorization": "Bearer x.owner.x"}
+    other = {"Authorization": "Bearer x.other.x"}
+    assert client.put("/admin/stores", headers=owner, json={"code":"3","name":"Loja sintética"}).status_code == 200
+    ticket = {"destination": "3", "reason": "FALTA", "received_at": "2026-11-25",
+              "items": [{"code": "23", "description": "Produto fictício", "quantity": "1", "package": "CX", "total": None}]}
+    created = client.post("/tickets", headers={**owner,"Idempotency-Key":"store-rename"}, json=ticket)
+    assert created.status_code == 200
+    code = created.json()["code"]
+    assert client.put("/admin/stores", headers=owner, json={"previous_code":"3","code":"2","name":"Loja sintética"}).status_code == 409
+    assert client.put("/admin/stores", headers=owner, json={"previous_code":"3","code":"19","name":"Loja sintética"}).status_code == 200
+    assert client.get("/me", headers=owner).json()["stores"] == ["19", "2"]
+    assert client.get("/me", headers=other).json()["stores"] == ["3"]
+    assert client.get("/occurrences?store=3", headers=owner).status_code == 403
+    assert client.get("/occurrences?store=19", headers=owner).json()["records"][0]["code"] == code
+    history = client.get(f"/occurrences/{code}/history?store=19", headers=owner)
+    assert history.json()["events"][0]["action"] == "ticket.create"
+    assert client.put("/admin/stores", headers=owner, json={"code":"3","name":"Outra loja sintética"}).status_code == 409

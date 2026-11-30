@@ -21,7 +21,7 @@ from app.repositories.occurrences import transaction
 from app.routers.operations import Principal, Writer
 from app.routers.tickets import cell
 from app.security import require_store
-from app.services.memberships import lock_organization
+from app.services.memberships import lock_organization, reject_retired_code
 
 router = APIRouter()
 LOCAL = ZoneInfo("America/Recife")
@@ -139,6 +139,7 @@ def create(data: CheckInput, principal: Writer, engine=Depends(database),
     digest = sha256(json.dumps({**payload, "checked_at": data.checked_at.isoformat()}, sort_keys=True).encode()).hexdigest()
     with transaction(engine) as session:
         lock_organization(session, "supplier-checks", principal.organization)
+        reject_retired_code(session, principal.organization, payload["store"])
         row = session.scalar(select(SupplierCheck).filter_by(organization=principal.organization, created_by=principal.subject, request_key=idempotency_key))
         if row:
             if row.digest != digest:

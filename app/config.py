@@ -23,6 +23,8 @@ class Identity:
     firebase_project: str | None = None
     firebase_uid: str | None = None
     can_delegate_admin: bool = False
+    verified_email: str | None = field(default=None, repr=False)
+    identity_issued_at: int | None = None
 
 
 @dataclass(frozen=True)

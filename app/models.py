@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, UniqueConstraint, false, func,
+    BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, UniqueConstraint, false, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
@@ -160,6 +160,12 @@ class Store(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class RetiredStoreCode(Base):
+    __tablename__ = "rm_retired_store_codes"
+    organization: Mapped[str] = mapped_column(String(80), primary_key=True)
+    code: Mapped[str] = mapped_column(String(200), primary_key=True)
+
+
 class StoreAudit(Base):
     __tablename__ = "rm_store_audit"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -182,6 +188,8 @@ class AccessRequest(Base):
     uid: Mapped[str] = mapped_column(String(128))
     organization: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20))
+    verified_email: Mapped[str | None] = mapped_column(String(320))
+    identity_issued_at: Mapped[int | None] = mapped_column(BigInteger)
     reviewer: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

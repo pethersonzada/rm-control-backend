@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from app.config import store_key
 from app.models import NativeTicket
-from app.services.memberships import lock_organization
+from app.services.memberships import lock_organization, reject_retired_code
 from app.services.import_preview import fingerprint
 from sqlalchemy import select
 from app.repositories import occurrences
@@ -55,6 +55,8 @@ def confirm(engine, principal, records, key=None):
                 if existing.digest != digest:
                     raise HTTPException(409, "Chave de idempotência já usada em outro lote.")
                 return {"saved": existing.count, "replayed": True}
+        for code in {store for store, _ in pairs}:
+            reject_retired_code(session, principal.organization, code)
         for incoming in ordered:
             expected = getattr(incoming, "expected_snapshot", None)
             record = Record.model_validate(incoming.model_dump(exclude={"expected_snapshot"}))

@@ -23,7 +23,7 @@ from app.repositories import occurrences
 from app.routers.operations import Filters, Principal, Writer
 from app.schemas import Item, Invoice, Record
 from app.security import require_store
-from app.services.memberships import lock_organization
+from app.services.memberships import lock_organization, reject_retired_code
 from app.config import store_key
 
 router = APIRouter()
@@ -95,6 +95,7 @@ def create_ticket(data: TicketInput, principal: Writer, engine=Depends(database)
     code = "9" + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{principal.organization}/{principal.subject}/{idempotency_key}").int).zfill(39)
     with occurrences.transaction(engine) as session:
         lock_organization(session, "tickets", principal.organization)
+        reject_retired_code(session, principal.organization, store)
         existing = occurrences.register_batch(session, principal, "ticket_" + idempotency_key, digest, 1)
         if existing:
             if existing.digest != digest:

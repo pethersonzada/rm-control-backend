@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
 
 from app.config import Identity, store_key
-from app.firebase_auth import FirebaseUnavailable, InvalidFirebaseToken, membership, verify_uid
+from app.firebase_auth import FirebaseUnavailable, InvalidFirebaseToken, membership, verified_email, verify_claims, verify_uid
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
@@ -56,14 +56,16 @@ def authenticate(request: Request) -> Identity:
     if scheme.lower() == "bearer" and settings.firebase_project_id and token.count(".") == 2:
         limiter.check(("firebase", address), 300)
         try:
-            uid = verify_uid(token, settings.firebase_project_id)
+            requesting_access = request.method == "POST" and request.url.path == "/access/request"
+            claims = verify_claims(token, settings.firebase_project_id) if requesting_access else None
+            uid = claims["sub"] if claims is not None else verify_uid(token, settings.firebase_project_id)
             principal = membership(request.app.state.engine, settings.firebase_project_id, uid)
         except InvalidFirebaseToken:
             raise HTTPException(401, "Credencial Firebase inválida.", headers={"WWW-Authenticate": "Bearer"}) from None
         except (FirebaseUnavailable, SQLAlchemyError):
             raise HTTPException(503, "Autenticação temporariamente indisponível.") from None
-        if principal is None and request.method == "POST" and request.url.path == "/access/request":
-            return Identity("pending", "", "viewer", frozenset(), settings.firebase_project_id, uid)
+        if principal is None and requesting_access:
+            return Identity("pending", "", "viewer", frozenset(), settings.firebase_project_id, uid, verified_email=verified_email(claims), identity_issued_at=claims["iat"])
         if principal is None:
             raise HTTPException(403, "Conta sem autorização para acessar o RM Control.",
                                 headers={"X-RM-Account-Denied": "1"})

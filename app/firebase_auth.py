@@ -48,7 +48,7 @@ def certificates():
         return _certs
 
 
-def verify_uid(token: str, project: str) -> str:
+def verify_claims(token: str, project: str) -> dict:
     if len(token) > 8192 or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
         raise InvalidFirebaseToken()
     try:
@@ -66,9 +66,20 @@ def verify_uid(token: str, project: str) -> str:
             or not 0 < claims["auth_time"] <= claims["iat"] <= now < claims["exp"]
         ):
             raise InvalidFirebaseToken()
-        return uid
+        return claims
     except (ValueError, TypeError, KeyError, GoogleAuthError) as error:
         raise InvalidFirebaseToken() from error
+
+
+def verify_uid(token: str, project: str) -> str:
+    return verify_claims(token, project)["sub"]
+
+
+def verified_email(claims: dict) -> str | None:
+    email = claims.get("email")
+    if claims.get("email_verified") is True and isinstance(email, str) and re.fullmatch(r"[^@\s]+@[^@\s]+", email) and len(email) <= 320:
+        return email
+    return None
 
 
 def membership(engine, project, uid):
