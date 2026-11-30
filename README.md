@@ -86,3 +86,14 @@ Ambiente atual exclusivamente sintético. Antes de dados reais, obtenha autoriza
 ## Diagnóstico rápido de disponibilidade
 
 Consulte `/health` e `/ready` separadamente. Uma resposta 200 de saúde não garante prontidão operacional. Se a prontidão retornar 503, confira o modo configurado, a conectividade com o banco e o estado das migrações no ambiente autorizado. Não publique URLs com credenciais nem execute migrações em produção como tentativa de diagnóstico.
+
+### Verificação HTTP local
+
+Com a API iniciada conforme Desenvolvimento local, execute em outro terminal:
+
+```bash
+curl -i http://127.0.0.1:8000/health
+curl -i http://127.0.0.1:8000/ready
+```
+
+Essas consultas não alteram registros. Verifique os códigos HTTP antes de testar fluxos autenticados.
