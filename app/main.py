@@ -12,7 +12,7 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from app.config import load_settings
 from app.database import connect
-from app.models import AccessRequest, FirebaseMembership, FinancialReview, NativeTicket, Occurrence, OperationalPolicy, Store, SupplierCheck, UnitReference
+from app.models import DailyReceipt, OccurrenceItem, AccessRequest, FirebaseMembership, FinancialReview, NativeTicket, Occurrence, OperationalPolicy, Store, SupplierCheck, UnitReference
 from app.routers import daily, admin, catalog, imports, operations, policies, stores, supplier_checks, tickets, units
 from app.security import RateLimiter, RequestLimits
 
@@ -103,7 +103,9 @@ def create_app(settings=None, engine=None):
         if not settings.enabled or engine is None:
             raise HTTPException(503, "Ambiente operacional indisponível.")
         with engine.connect() as connection:
-            connection.execute(select(Occurrence.id).limit(1))
+            connection.execute(select(Occurrence.id,Occurrence.generation_invoice,Occurrence.official_status).limit(1))
+            connection.execute(select(OccurrenceItem.official_approval).limit(1))
+            connection.execute(select(DailyReceipt.id).limit(1))
             connection.execute(select(NativeTicket.occurrence_id).limit(1))
             connection.execute(select(SupplierCheck.id).limit(1))
             connection.execute(select(OperationalPolicy.organization).limit(1))

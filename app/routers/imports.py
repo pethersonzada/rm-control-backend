@@ -8,7 +8,7 @@ from app.config import Identity
 from app.database import database
 from app.schemas import ImportRecord, Paste, Spreadsheet
 from app.security import writer
-from app.services import imports, import_preview
+from app.services import imports, import_preview, official_approvals
 
 router = APIRouter(prefix="/imports")
 Writer = Annotated[Identity, Depends(writer)]
@@ -66,10 +66,10 @@ def confirm(
 
 @router.post("/image")
 def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
-    from app.services.ocr import transcribe
+    from app.services.ocr import read_image
     if not file.size or file.size > 5_000_000:
         raise HTTPException(413, "Envie uma imagem de até 5 MB.")
-    return {"text": transcribe(file.file)}
+    return read_image(file.file)
 
 
 @router.post("/consolidation/status")
@@ -115,3 +115,107 @@ def consolidation_status(principal: Writer, file: Annotated[UploadFile, File()],
         raise HTTPException(422,str(error)) from None
     return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition":'attachment; filename="consolidacao-atualizada.xlsx"'})
+
+
+@router.post("/consolidation/plan")
+@router.post("/consolidation/fill")
+def institutional_consolidation(principal: Writer, request: Request, file: Annotated[UploadFile, File()],
+                               store: Annotated[str, Form(max_length=200)],
+                               fingerprint: Annotated[str | None, Form(pattern=r"^[a-f0-9]{64}$")] = None,
+                               engine=Depends(database)):
+    from sqlalchemy.orm import Session
+    from fastapi.responses import Response
+    from app.security import require_store
+    from app.repositories.occurrences import scoped, serialize
+    from app.models import Occurrence
+    from app.config import store_key
+    from app.services.institutional import consolidation
+    from app.models import NativeTicket
+    from sqlalchemy import select
+    require_store(principal,store)
+    validate_institutional_file(file)
+    with Session(engine) as session:
+        rows=session.scalars(scoped(principal).where(Occurrence.store==store_key(store),
+            Occurrence.is_test.is_not(True)).order_by(Occurrence.code).limit(10001)).all()
+        if len(rows)>10000:
+            raise HTTPException(422,"Limite de 10 mil chamados por loja.")
+        links={meta.occurrence_id:meta.external_code for meta in session.scalars(select(NativeTicket).where(
+            NativeTicket.organization==principal.organization,NativeTicket.store==store_key(store)))}
+        records=[]
+        for row in rows:
+            record=serialize(row)
+            if row.source=="native":
+                external=links.get(row.id)
+                if not external:
+                    continue
+                record=record.model_copy(update={"code":external})
+            records.append(record)
+    try:
+        if request.url.path.endswith("/plan"):
+            return consolidation(file.file,records,only_preview=True)
+        content=consolidation(file.file,records,expected=fingerprint)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="consolidacao-atualizada.xlsx"'})
+
+
+def validate_institutional_file(file):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422,"Selecione o modelo XLSX institucional.")
+    if not file.size or file.size>21_000_000:
+        raise HTTPException(413,"Envie uma planilha de até 21 MB.")
+
+
+@router.post("/divergence/document")
+def divergence_document(principal: Writer, file: Annotated[UploadFile, File()],
+                        store: Annotated[str, Form(max_length=200)],
+                        code: Annotated[str, Form(pattern=r"^[0-9]{1,40}$")],
+                        payload: Annotated[str, Form(max_length=24000)],
+                        page: Annotated[int, Form(ge=1,le=834)] = 1,
+                        engine=Depends(database)):
+    from sqlalchemy.orm import Session
+    from fastapi.responses import Response
+    from pydantic import BaseModel, Field, ValidationError
+    from app.security import require_store
+    from app.repositories.occurrences import scoped, serialize
+    from app.models import Occurrence
+    from app.config import store_key
+    from app.services.institutional import divergence
+    class Quantities(BaseModel):
+        expected: str = Field(max_length=80)
+        received: str = Field(max_length=80)
+        difference: str = Field(max_length=80)
+    class Fields(BaseModel):
+        store_name: str = Field(min_length=1,max_length=120)
+        manager: str = Field(max_length=120)
+        responsible: str = Field(max_length=120)
+        supplier: str = Field(max_length=200)
+        invoices: str = Field(max_length=200)
+        quantities: list[Quantities] = Field(max_length=12)
+    require_store(principal,store)
+    validate_institutional_file(file)
+    try:
+        details=Fields.model_validate_json(payload).model_dump()
+    except ValidationError:
+        raise HTTPException(422,"Campos do formulário inválidos.") from None
+    with Session(engine) as session:
+        row=session.scalar(scoped(principal).where(Occurrence.store==store_key(store),Occurrence.code==code))
+        if row is None:
+            raise HTTPException(404,"Chamado indisponível.")
+        record=serialize(row)
+    try:
+        content=divergence(file.file,record,details,page)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="divergencia.xlsx"'})
+
+@router.post("/approvals/preview")
+def approval_preview(body: official_approvals.ApprovalBatch, principal: Writer, engine=Depends(database)):
+    return official_approvals.preview(engine,principal,body)
+
+
+@router.post("/approvals/confirm")
+def approval_confirm(body: official_approvals.ApprovalBatch, principal: Writer, engine=Depends(database)):
+    return official_approvals.confirm(engine,principal,body)

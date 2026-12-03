@@ -67,6 +67,8 @@ def _update_statuses(file, records, row, plu):
                 if c.get("t")=="s":
                     if not raw.isdigit() or int(raw)>=len(strings): raise ValueError("Texto inválido.")
                     return strings[int(raw)]
+                if c.get("t")=="inlineStr":
+                    return "".join(t.text or "" for t in c.iter("t"))
                 return raw
             header,_ = cells(7)
             for col,label in (("B","LOJA"),("D","PLU"),("K","N° CHAMADO"),("L","SITUAÇÃO DO CHAMADO")):
@@ -88,9 +90,18 @@ def _update_statuses(file, records, row, plu):
 
             def replacement(data, body, start, end, n, record):
                 previous = value(data,f"L{n}")
-                if normalize(previous)==normalize(record.status):
+                status=getattr(record,"official_status",None) or record.status
+                if normalize(previous)==normalize(status):
                     return (start,end,body)
-                index = index_for(record.status)
+                # Copies from the institutional generator use inline text.
+                cell=data.find(f"c[@r='L{n}']")
+                if cell is not None and cell.get("t")=="inlineStr":
+                    pattern_inline=rb'(<c\b(?=[^>]*\br="L'+str(n).encode()+rb'")(?=[^>]*\bt="inlineStr")[^>]*>)<is>.*?</is>(</c>)'
+                    updated,count=re.subn(pattern_inline,lambda m:m[1]+b'<is><t xml:space="preserve">'+escape(status).encode()+b'</t></is>'+m[2],body,flags=re.S)
+                    if count!=1:
+                        raise ValueError("A célula não admite atualização preservando a estrutura.")
+                    return (start,end,updated)
+                index = index_for(status)
                 pattern = rb'(<c\b(?=[^>]*\br="L'+str(n).encode()+rb'")(?=[^>]*\bt="s")[^>]*><v>)\d+(</v></c>)'
                 updated,count = re.subn(pattern,lambda m:m[1]+str(index).encode()+m[2],body)
                 if count!=1:
@@ -112,7 +123,7 @@ def _update_statuses(file, records, row, plu):
                     if not 8<=n<=100_000:
                         continue
                     k = re.search(rb'<c\b[^>]*\br="K'+str(n).encode()+rb'"[^>]*(?<!/)>(.*?)</c>', match[2], re.S)
-                    if k is None or b"<v>" not in k[1]:
+                    if k is None or (b"<v>" not in k[1] and b"<is>" not in k[1]):
                         continue
                     data=ET.fromstring(b"<row>"+match[2]+b"</row>")
                     cell = data.find(f"c[@r='K{n}']")

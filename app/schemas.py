@@ -19,6 +19,7 @@ class Item(BaseModel):
     total: Amount | None = None
     unit_value: Amount | None = None
     category: str | None = Field(default=None, max_length=200)
+    official_approval: Literal["APROVADO","REPROVADO"] | None = None
 
     @field_serializer("quantity", "total", "unit_value", when_used="json")
     def fixed_decimal(self, value):
@@ -40,6 +41,7 @@ class Record(BaseModel):
     reason: str = Field(max_length=200)
     included_at: DateText | None = None
     status: Status
+    official_status: Status | None = None
     approved_at: DateText | None = None
     received_at: DateText | None = None
     returned_at: DateText | None = None
