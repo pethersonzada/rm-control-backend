@@ -2,7 +2,8 @@ from io import BytesIO
 from types import SimpleNamespace
 from zipfile import ZipFile
 import pytest
-from app.services.consolidation import update_status, NS, REL
+from app.services.consolidation import update_status, update_statuses, NS, REL
+from conftest import headers
 
 
 def sample():
@@ -81,3 +82,58 @@ def test_automatic_export_rejects_unrecognized_product():
                            items=[SimpleNamespace(code="91"),SimpleNamespace(code="92")])
     with pytest.raises(ValueError,match="não consta"):
         update_status(multirow(conflict=True),None,record,None)
+
+
+def multi_occurrence():
+    blob=BytesIO()
+    with ZipFile(multirow(status_missing=True)) as original, ZipFile(blob,"w") as copy:
+        for part in original.infolist():
+            content=original.read(part)
+            if part.filename=="xl/worksheets/sheet1.xml":
+                content=content.replace(b'<c r="K9"><v>99</v>',b'<c r="K9"><v>100</v>')
+            copy.writestr(part,content)
+    return blob
+
+
+def test_store_statuses_update_multiple_occurrences_in_one_copy():
+    original=multi_occurrence()
+    records=[
+        SimpleNamespace(code="99",destination="002",status="FINALIZADO",items=[SimpleNamespace(code="91")]),
+        SimpleNamespace(code="100",destination="002",status="REPROVADO",items=[SimpleNamespace(code="92")]),
+        SimpleNamespace(code="999",destination="002",status="CANCELADO",items=[SimpleNamespace(code="91")]),
+    ]
+    changed=update_statuses(original,records)
+    with ZipFile(original) as a, ZipFile(BytesIO(changed)) as b:
+        for name in a.namelist():
+            expected=a.read(name)
+            if name.endswith("sheet1.xml"):
+                expected=expected.replace(b'r="L8" s="8" t="s"><v>4',b'r="L8" s="8" t="s"><v>6')
+                expected=expected.replace(b'r="L9" s="8" t="s"><v>4',b'r="L9" s="8" t="s"><v>7')
+            elif name=="xl/sharedStrings.xml":
+                expected=expected.replace(b'</sst>',b'<si><t>FINALIZADO</t></si><si><t>REPROVADO</t></si></sst>')
+            assert b.read(name)==expected
+
+
+def test_store_status_export_uses_authorized_persisted_records(workspace):
+    client,_=workspace
+    auth=headers()
+    base={"origin":"001-EXEMPLO","destination":"002-EXEMPLO","load":"",
+          "reason":"FALTA","items":[{"code":"91","description":"FICTICIO","quantity":"1","package":"CX","total":None}]}
+    records=[
+        {**base,"code":"99","status":"FINALIZADO"},
+        {**base,"code":"100","status":"REPROVADO","items":[{**base["items"][0],"code":"92"}]},
+        {**base,"code":"99","destination":"003-EXEMPLO","status":"CANCELADO","items":[{**base["items"][0],"code":"92"}]},
+    ]
+    assert client.post("/imports/confirm",headers=auth,json=records).status_code==200
+    def request(store,identity):
+        return client.post("/imports/consolidation/status",headers=identity,
+            data={"store":store},files={"file":("modelo.xlsx",multi_occurrence().getvalue(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    response=request("2",auth)
+    assert response.status_code==200
+    with ZipFile(BytesIO(response.content)) as z:
+        sheet=z.read("xl/worksheets/sheet1.xml")
+        assert b'r="L8" s="8" t="s"><v>6' in sheet
+        assert b'r="L9" s="8" t="s"><v>7' in sheet
+        assert b'r="L10" s="8" t="s"><v>4' in sheet
+    assert request("9",auth).status_code==403
+    assert request("2",headers("viewer")).status_code==403
