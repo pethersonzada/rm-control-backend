@@ -48,8 +48,9 @@ def approval_candidates(image, tsv):
             continue
         cy=y+h//2
         # The same row must have a packaging token, not just a number.
-        if not any(re.fullmatch(r"[A-Z]{2,5}-\d+(?:[,.]\d+)?",normalize(t))
-                   and abs(ty+th//2-cy)<=max(8,h) and tx>width*.2
+        if not any((re.fullmatch(r"[A-Z]{2,5}-\d+(?:[,.]\d+)?",normalize(t)) and tx>width*.2
+                    or re.fullmatch(r"\d+[,.]\d{2}",t) and tx>width*.55)
+                   and abs(ty+th//2-cy)<=max(8,h)
                    for t,tx,ty,tw,th in words):
             continue
         state=marker(cy,max(3,h//2))

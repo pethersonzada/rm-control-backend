@@ -177,10 +177,12 @@ class Template:
         self.numeric=set()
         return self
 
-def tsv_cell(value, number=False):
+def tsv_cell(value, number=False, identifier=False):
     text=str(value if value is not None else "").replace("\t"," ").replace("\r"," ").replace("\n"," ")
     if number:
         return text.replace(".",",")
+    if identifier and text.isdigit() and (len(text)>15 or (len(text)>1 and text.startswith("0"))):
+        return "'"+text
     return "'"+text if re.match(r"^[\s\uFEFF]*[=+@-]",text) else text
 
 def get_blocks(rows):
@@ -194,7 +196,7 @@ def get_blocks(rows):
         first,last=run[0][0],run[-1][0]
         for cols in BLOCKS:
             key=f"{cols[0]}{first}:{cols[-1]}{last}" if len(cols)>1 or first!=last else f"{cols}{first}"
-            data="\r\n".join("\t".join(tsv_cell(values.get(c,""),c in "IJ") for c in cols) for _,values in run)
+            data="\r\n".join("\t".join(tsv_cell(values.get(c,""),c in "IJ",c in "CDK") for c in cols) for _,values in run)
             blocks.append({"range":key,"text":data})
     return blocks
 
@@ -233,7 +235,8 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                       and all(tab.cells.get(c+str(n)) is not None and tab.cells[c+str(n)].find(NS+"f") is not None for c in "EFMNO")):
                     blank.append(n)
             blank=[n for n in blank if n>last]
-            planned=[]; blocks=[]; warnings=[]; updated=0
+            known_origins={v["P"] for rows in existing.values() for _,v in rows}
+            planned=[]; status_rows=[]; blocks=[]; warnings=[]; updated=0
             for key,record in lookup.items():
                 status=record.official_status if getattr(record,"official_status",None) else record.status
                 old=existing.get(key,[])
@@ -246,9 +249,13 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                     for n,values in old:
                         if normalize(values["L"])!=normalize(status):
                             tab.set("L"+str(n),status)
-                            blocks.append({"range":f"L{n}","text":tsv_cell(status)})
+                            status_rows.append((n,status))
                             updated+=1
                     continue
+                if not record.received_at:
+                    warnings.append(f"Chamado {record.code}: data de recebimento ausente; será deixada em branco.")
+                if record.origin and record.origin not in known_origins:
+                    warnings.append(f"Chamado {record.code}: CD de origem não corresponde aos rótulos já usados; confira a lista institucional.")
                 if len(blank)<len(record.items):
                     raise ValueError("Capacidade de linhas pré-formatadas insuficiente. O modelo não foi alterado.")
                 variants=labels.get(key[0],set())
@@ -274,6 +281,15 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                         elif c in "IJ": tab.number(ref,value)
                         else: tab.set(ref,value)
                     planned.append((n,values))
+            runs=[]
+            for n,status in sorted(status_rows):
+                if not runs or runs[-1][-1][0]+1!=n:
+                    runs.append([])
+                runs[-1].append((n,status))
+            for run in runs:
+                first,last=run[0][0],run[-1][0]
+                blocks.append({"range":f"L{first}:L{last}" if first!=last else f"L{first}",
+                               "text":"\r\n".join(tsv_cell(status) for _,status in run)})
             blocks.extend(get_blocks(planned))
             if not tab.edits:
                 warnings.append("Nenhuma alteração segura identificada.")

@@ -95,3 +95,12 @@ def test_contiguous_rows_are_copied_in_blocks():
     assert plan["inserted"]==2 and plan["updated"]==0
     assert [b["range"] for b in plan["blocks"]]==["A9:D10","G9:L10","P9:P10"]
     assert "\r\n" in plan["blocks"][0]["text"]
+
+def test_status_ranges_are_grouped_without_touching_intermediate_columns():
+    original=fixture()
+    first=consolidation(original,[record("100","92"),record("101","93")],only_preview=True)
+    updated=consolidation(original,[record("100","92"),record("101","93")],expected=first["fingerprint"])
+    a=record("100","92");a.status="REPROVADO"
+    b=record("101","93");b.status="REPROVADO"
+    plan=consolidation(BytesIO(updated),[a,b],only_preview=True)
+    assert plan["updated"]==2 and plan["blocks"]==[{"range":"L9:L10","text":"REPROVADO\r\nREPROVADO"}]

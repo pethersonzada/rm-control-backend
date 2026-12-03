@@ -130,14 +130,26 @@ def institutional_consolidation(principal: Writer, request: Request, file: Annot
     from app.models import Occurrence
     from app.config import store_key
     from app.services.institutional import consolidation
+    from app.models import NativeTicket
+    from sqlalchemy import select
     require_store(principal,store)
     validate_institutional_file(file)
     with Session(engine) as session:
         rows=session.scalars(scoped(principal).where(Occurrence.store==store_key(store),
-            Occurrence.source!="native",Occurrence.is_test.is_not(True)).order_by(Occurrence.code).limit(10001)).all()
+            Occurrence.is_test.is_not(True)).order_by(Occurrence.code).limit(10001)).all()
         if len(rows)>10000:
             raise HTTPException(422,"Limite de 10 mil chamados por loja.")
-        records=[serialize(row) for row in rows]
+        links={meta.occurrence_id:meta.external_code for meta in session.scalars(select(NativeTicket).where(
+            NativeTicket.organization==principal.organization,NativeTicket.store==store_key(store)))}
+        records=[]
+        for row in rows:
+            record=serialize(row)
+            if row.source=="native":
+                external=links.get(row.id)
+                if not external:
+                    continue
+                record=record.model_copy(update={"code":external})
+            records.append(record)
     try:
         if request.url.path.endswith("/plan"):
             return consolidation(file.file,records,only_preview=True)
