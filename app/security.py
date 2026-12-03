@@ -97,6 +97,9 @@ class RequestLimits:
         "/admin/catalog/workbook": 21_010_000,
         "/imports/image": 5_010_000,
         "/imports/consolidation/status": 21_010_000,
+        "/imports/consolidation/plan": 21_010_000,
+        "/imports/consolidation/fill": 21_010_000,
+        "/imports/divergence/document": 21_040_000,
         "/imports/confirm": 12_000_000,
         "/inventory/reconcile": 2_000_000,
         "/tickets": 2_000_000,
@@ -151,7 +154,7 @@ class RequestLimits:
                 raise HTTPException(413, "Tamanho máximo da requisição excedido.")
             return message
 
-        if request.method == "POST" and path in {"/imports/workbook", "/imports/spreadsheet", "/imports/image", "/admin/catalog/workbook", "/imports/consolidation/status"}:
+        if request.method == "POST" and path in {"/imports/workbook", "/imports/spreadsheet", "/imports/image", "/admin/catalog/workbook", "/imports/consolidation/status", "/imports/consolidation/plan", "/imports/consolidation/fill", "/imports/divergence/document"}:
             try:
                 with request.app.state.limiter.import_slot(workbook=True):
                     await self.app(scope, limited_receive, secure_send)
