@@ -32,3 +32,13 @@ def test_detail_preserves_reported_total():
 def test_detail_wrong_target_blocked():
     text = "90001\t001-CD EXEMPLO\t002-LOJA EXEMPLO\t100001\tManual\nFALTA\nEditar\nLojas\n002-LOJA EXEMPLO\nCD Origem\n001-CD EXEMPLO\nNº Carga\n100002\nMotivo\nFALTA"
     assert parse(text)["blocked"]
+
+
+def test_official_statuses_and_generation_invoice():
+    listing = "80001\t001-CD FICTÍCIO\t002-LOJA FICTÍCIA\t20001\tManual\nFALTA\t01/01/2026 10:00:00\nFINALIZADO"
+    detail = "\nEditar\nLojas\n002-LOJA FICTÍCIA\nCD Origem\n001-CD FICTÍCIO\nNº Carga\n20001\nMotivo\nFALTA\nNF Geração\n00091\nCOD. PRODUTO\tDES. PRODUTO\n101\tProduto sintético\tCX-2\t2\tR$ 1,01\tR$ 3,99"
+    parsed = parse(listing + detail)
+    assert not parsed["blocked"]
+    record = parsed["records"][0]
+    assert (record["status"], record["generation_invoice"], record["items"][0]["total"]) == ("FINALIZADO", "00091", "3.99")
+    assert parse(listing.replace("FINALIZADO", "AGU. CONFERÊNCIA LOJA"))["records"][0]["status"] == "AGU. CONFERENCIA LOJA"

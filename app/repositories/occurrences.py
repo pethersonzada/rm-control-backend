@@ -81,8 +81,9 @@ def page(session: Session, principal: Identity, limit: int, cursor: int, filters
         search = filters.search.lower()
         query = query.where(or_(
             *(func.lower(field).contains(search, autoescape=True) for field in
-              (Occurrence.code, Occurrence.load, Occurrence.reason, Occurrence.destination)),
+              (Occurrence.code, Occurrence.load, Occurrence.bdv, Occurrence.generation_invoice, Occurrence.reason, Occurrence.destination)),
             Occurrence.id.in_(select(NativeTicket.occurrence_id).where(NativeTicket.external_code.contains(search, autoescape=True))),
+            Occurrence.invoices.any(OccurrenceInvoice.number.contains(search, autoescape=True)),
             Occurrence.items.any(or_(
                 OccurrenceItem.code.contains(search, autoescape=True),
                 func.lower(OccurrenceItem.description).contains(search, autoescape=True),

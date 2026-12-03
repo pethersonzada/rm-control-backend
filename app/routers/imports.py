@@ -62,3 +62,56 @@ def confirm(
 ):
     with request.app.state.limiter.import_slot():
         return imports.confirm(engine, principal, records, idempotency_key)
+
+
+@router.post("/image")
+def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
+    from app.services.ocr import transcribe
+    if not file.size or file.size > 5_000_000:
+        raise HTTPException(413, "Envie uma imagem de até 5 MB.")
+    return {"text": transcribe(file.file)}
+
+
+@router.post("/consolidation/status")
+def consolidation_status(principal: Writer, file: Annotated[UploadFile, File()],
+                         store: Annotated[str, Form(max_length=200)],
+                         code: Annotated[str | None, Form(pattern=r"^[0-9]{1,40}$")] = None,
+                         row: Annotated[int | None, Form(ge=8, le=100_000)] = None,
+                         plu: Annotated[str | None, Form(pattern=r"^[0-9]{1,40}$")] = None,
+                         engine=Depends(database)):
+    from sqlalchemy.orm import Session
+    from fastapi.responses import Response
+    from app.security import require_store
+    from app.repositories.occurrences import scoped, serialize
+    from app.models import Occurrence
+    from app.config import store_key
+    from app.services.consolidation import update_status, update_statuses
+    require_store(principal, store)
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(422, "Selecione um arquivo XLSX.")
+    if not file.size or file.size > 21_000_000:
+        raise HTTPException(413, "Envie uma planilha de até 21 MB.")
+    if code is None and (row is not None or plu is not None):
+        raise HTTPException(422, "A seleção manual exige um código de chamado.")
+    with Session(engine) as session:
+        query = scoped(principal).where(Occurrence.store==store_key(store))
+        if code is not None:
+            match = session.scalar(query.where(Occurrence.code==code))
+            if match is None:
+                raise HTTPException(404,"Chamado indisponível.")
+            records = [serialize(match)]
+        else:
+            # The uploaded workbook determines which existing rows are actually
+            # touched. Only official, non-test occurrences of the chosen store
+            # can contribute; no statuses are accepted from the browser.
+            matches = session.scalars(query.where(Occurrence.source!="native",
+                                      Occurrence.is_test.is_not(True)).limit(10001)).all()
+            if len(matches)>10000:
+                raise HTTPException(422, "A loja possui mais de 10 mil chamados. Use a exportação individual.")
+            records = [serialize(match) for match in matches]
+    try:
+        content = update_status(file.file,row,records[0],plu) if code is not None else update_statuses(file.file,records)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="consolidacao-atualizada.xlsx"'})

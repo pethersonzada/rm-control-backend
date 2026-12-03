@@ -52,3 +52,45 @@ def test_preview_classification_and_details(workspace):
     assert preview(DETAIL,target_code="90001").status_code == 409
     assert preview(DETAIL,target_code="90001",target_store="9").status_code == 403
     assert preview(DETAIL.replace("123\nNº BDV","999\nNº BDV"),target_code="90001",target_store="2").json()["blocked"]
+
+
+def test_historical_status_reconciliation_preserves_signed_values(workspace):
+    client, _ = workspace
+    auth = headers()
+    historical = {**RECORD, "source": "spreadsheet", "origin": "CD HISTORICO",
+                  "destination": "2 - EXEMPLO", "load": "", "included_at": None,
+                  "status": "AGU. ANÁLISE", "items": [
+                      {**RECORD["items"][0], "package": "CX", "total": "-120.10"}
+                  ]}
+    assert client.post("/imports/confirm", headers=auth, json=[historical]).status_code == 200
+    listing = ("90001\t001-CD EXEMPLO\t002-EXEMPLO\t123\tManual\n"
+               "FALTA\t09/01/2026 10:00:00\noperador\t10/01/2026 10:00:00\n"
+               "aprovador\tEXEMPLO\tTOCO\tEXEMPLO\tFINALIZADO\n"
+               "CÓDIGO\nPRODUTO\n100\tPRODUTO FICTÍCIO\t1\tCX-12")
+    preview = client.post("/imports/preview", headers=auth, json={"text":listing}).json()
+    assert not preview["blocked"] and preview["auto_safe"]
+    assert preview["comparison"]["updated"] == 1
+    assert client.post("/imports/confirm", headers=auth, json=preview["records"]).status_code == 200
+    record = client.get("/occurrences", headers=auth).json()["records"][0]
+    assert record["status"] == "FINALIZADO"
+    assert record["approved_at"] == "10/01/2026 10:00:00"
+    assert len(record["items"]) == 1 and record["items"][0]["package"] == "CX"
+    assert record["items"][0]["total"].rstrip("0") == "-120.1"
+    assert record["origin"] == "CD HISTORICO"
+    assert client.post("/imports/preview", headers=auth, json={"text":listing}).json()["comparison"]["unchanged"] == 1
+    stale = listing.replace("FINALIZADO", "AGU. ANALISE")
+    assert client.post("/imports/preview", headers=auth, json={"text":stale}).json()["blocked"]
+    assert client.post("/imports/confirm", headers=auth, json=[{**RECORD, "status":"PENDENTE", "items":[]}]).status_code == 409
+
+
+def test_historical_status_reconciliation_rejects_different_quantity(workspace):
+    client, _ = workspace
+    auth = headers()
+    historical = {**RECORD, "source": "spreadsheet",
+                  "items": [{**RECORD["items"][0], "package":"CX", "total":"-120.10"}]}
+    assert client.post("/imports/confirm", headers=auth, json=[historical]).status_code == 200
+    incoming = {**RECORD, "status":"FINALIZADO", "approved_at":"10/01/2026 10:00:00",
+                "items":[{**RECORD["items"][0], "quantity":"2"}]}
+    assert client.post("/imports/confirm", headers=auth, json=[incoming]).status_code == 409
+    record = client.get("/occurrences", headers=auth).json()["records"][0]
+    assert record["status"] == "AGU. ANALISE"

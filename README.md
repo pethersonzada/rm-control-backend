@@ -97,3 +97,7 @@ curl -i http://127.0.0.1:8000/ready
 ```
 
 Essas consultas não alteram registros. Verifique os códigos HTTP antes de testar fluxos autenticados.
+
+## Evolução do recebimento
+
+Consulte [arquitetura](ARCHITECTURE.md), [regras operacionais](BUSINESS_RULES.md) e [design](DESIGN.md).
