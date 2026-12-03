@@ -74,9 +74,11 @@ def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
 
 @router.post("/consolidation/status")
 def consolidation_status(principal: Writer, file: Annotated[UploadFile, File()],
-                         row: Annotated[int, Form(ge=8, le=100_000)], store: Annotated[str, Form(max_length=200)],
+                         store: Annotated[str, Form(max_length=200)],
                          code: Annotated[str, Form(pattern=r"^[0-9]{1,40}$")],
-                         plu: Annotated[str, Form(pattern=r"^[0-9]{1,40}$")], engine=Depends(database)):
+                         row: Annotated[int | None, Form(ge=8, le=100_000)] = None,
+                         plu: Annotated[str | None, Form(pattern=r"^[0-9]{1,40}$")] = None,
+                         engine=Depends(database)):
     from sqlalchemy.orm import Session
     from fastapi.responses import Response
     from app.security import require_store
@@ -85,6 +87,8 @@ def consolidation_status(principal: Writer, file: Annotated[UploadFile, File()],
     from app.config import store_key
     from app.services.consolidation import update_status
     require_store(principal, store)
+    if not file.size or file.size > 25_000_000:
+        raise HTTPException(413, "Envie uma planilha de até 25 MB.")
     with Session(engine) as session:
         match = session.scalar(scoped(principal).where(Occurrence.store==store_key(store),Occurrence.code==code))
         if match is None:
