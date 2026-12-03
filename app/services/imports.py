@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.config import store_key
 from app.models import NativeTicket
 from app.services.memberships import lock_organization, reject_retired_code
-from app.services.import_preview import fingerprint, older_approval
+from app.services.import_preview import fingerprint, older_approval, stale_status, reconcile_import
 from sqlalchemy import select
 from app.repositories import occurrences
 from app.schemas import Record
@@ -74,17 +74,22 @@ def confirm(engine, principal, records, key=None):
             previous = None if created else occurrences.serialize(row)
             if previous and previous.source == "native":
                 raise HTTPException(409, "Edite o chamado pela tela de chamados nativos.")
-            if previous and previous.source != record.source and previous.items and record.items:
-                raise HTTPException(409, "Um chamado tem itens de outra origem. Faça a conferência manual.")
-            if older_approval(previous, record):
-                raise HTTPException(409, "A aprovação informada é anterior ao registro atual.")
-            occurrences.merge(row, record)
+            if older_approval(previous, record) or stale_status(previous, record):
+                raise HTTPException(409, "Situação ou aprovação incompatível com o registro mais recente. Faça a conferência manual.")
+            try:
+                effective = reconcile_import(previous, record)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+            occurrences.merge(row, effective)
             current = occurrences.serialize(row)
             if previous != current:
                 before = previous.model_dump(mode="json") if previous else {}
                 after = current.model_dump(mode="json")
                 delta = {field: {"anterior": before.get(field), "atual": value}
                          for field, value in after.items() if before.get(field) != value}
-                occurrences.audit(session, principal, row, "import", previous.status if previous else None,
-                                  {"origem":record.source,"alteracoes":delta})
+                details = {"origem":record.source,"alteracoes":delta}
+                if previous and previous.source == "spreadsheet" and record.source == "clipboard" and previous.items:
+                    # Preserve the official source evidence without replacing signed institutional values.
+                    details["evidencia_recebida"] = record.model_dump(mode="json")
+                occurrences.audit(session, principal, row, "import", previous.status if previous else None, details)
     return {"saved": len(records), "replayed": False}
