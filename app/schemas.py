@@ -43,6 +43,7 @@ class Record(BaseModel):
     approved_at: DateText | None = None
     received_at: DateText | None = None
     returned_at: DateText | None = None
+    generation_invoice: Identifier | None = None
     bdv: str | None = Field(default=None, max_length=40)
     is_test: bool | None = None
     invoices: list[Invoice] = Field(default_factory=list, max_length=10000)

@@ -10,7 +10,7 @@ from app import spreadsheet
 
 HEADER = re.compile(r"^(\d+)\t(\d+[-\s][^\t]+)\t(\d+[-\s][^\t]+)\t(\d+)\t(.*)$")
 DATE = re.compile(r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}")
-STATUSES = ("AGU. RECONFERENCIA", "AGU. ANALISE", "APROVADO", "REPROVADO", "CANCELADO", "PENDENTE", "EM ANALISE", "FORA DO PRAZO")
+STATUSES = ("AGU. CONFERENCIA LOJA", "FINALIZADO", "AGU. RECONFERENCIA", "AGU. ANALISE", "APROVADO", "REPROVADO", "CANCELADO", "PENDENTE", "EM ANALISE", "FORA DO PRAZO")
 PACK = re.compile(r"^[A-ZÀ-Ú]+-\d+(?:[,.]\d+)?$", re.I)
 
 def number(value):
@@ -147,6 +147,13 @@ def parse(text: str, target_code: str | None = None, seed=None):
         warnings.append("BDV inválido nos detalhes.")
         result["blocked"] = True
     record["bdv"] = bdv if bdv and bdv.isdigit() else None
+    generation_invoice = field("NF Geração")
+    if generation_invoice:
+        if re.fullmatch(r"[0-9]{1,40}", generation_invoice):
+            record["generation_invoice"] = generation_invoice
+        else:
+            warnings.append("Revise a NF de geração antes de confirmar.")
+            result["blocked"] = True
     mode = None
     detailed = set()
     observed = {(item["code"], item["package"]): item for item in record["items"]}

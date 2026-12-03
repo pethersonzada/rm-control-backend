@@ -25,3 +25,20 @@ def test_catalog_reviewed_reference_scope(workspace, monkeypatch):
     assert client.get("/catalog", headers=auth("operator")).json()["products"][0]["code"] == "000123"
     assert client.put("/admin/catalog", headers=owner, json={**data,"active":False}).status_code == 200
     assert client.get("/catalog", headers=auth("operator")).json()["products"] == []
+
+
+def test_catalog_workbook_reads_only_visible_reference():
+    from io import BytesIO
+    from openpyxl import Workbook
+    from app.services.catalog_workbook import read_products
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "BASE DADOS"
+    sheet.append(["Código Produto","Produto","Categoria"])
+    sheet.append(["001","Produto sintético",None])
+    hidden = book.create_sheet("Inventario")
+    hidden.sheet_state = "hidden"
+    hidden.append(["ignorar"])
+    blob = BytesIO()
+    book.save(blob)
+    assert read_products(blob) == {"001": ("Produto sintético", None)}

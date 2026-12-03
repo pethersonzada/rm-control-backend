@@ -1,6 +1,6 @@
 """Reference data owned and explicitly reviewed by the organization administrator."""
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import File, Form, UploadFile, APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -95,3 +95,52 @@ def batch(data: Batch, principal: Admin, engine=Depends(database)):
         for product in data.products:
             counts[save(session, principal, product, data.preview)] += 1
     return {"preview": data.preview, "counts": counts}
+
+
+@router.post("/admin/catalog/workbook")
+def catalog_workbook(principal: Admin, file: Annotated[UploadFile, File()],
+                     expected: Annotated[str | None, Form(pattern=r"^[0-9a-f]{64}$")] = None,
+                     engine=Depends(database)):
+    from app.services.catalog_workbook import read_products
+    from app.services.memberships import lock_organization
+    import hashlib
+    import json
+    owner_scope = principal.can_delegate_admin
+    if not owner_scope:
+        raise HTTPException(403, "Importação restrita ao administrador responsável.")
+    try:
+        products = read_products(file.file)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    with transaction(engine) as session:
+        owner(session, principal)
+        lock_organization(session, "catalog", principal.organization)
+        rows = session.scalars(select(CatalogProduct).where(CatalogProduct.organization == principal.organization).with_for_update()).all()
+        by_code = {row.code: row for row in rows}
+        changes = []
+        signature = hashlib.sha256()
+        counts = dict(new=0, updated=0, unchanged=0)
+        for code, (description, category) in sorted(products.items()):
+            known = by_code.get(code)
+            before = snapshot(known) if known else None
+            data = Product(**{**(before or {}), "code":code, "description":description,
+                              "category":category or (known.category if known else None),
+                              "reference":known.reference if known else "Catálogo de produtos"})
+            after = data.model_dump()
+            signature.update(json.dumps([before, after], sort_keys=True).encode())
+            state = "new" if not known else "unchanged" if before == after else "updated"
+            counts[state] += 1
+            if state != "unchanged":
+                changes.append((known,before,after))
+        digest = signature.hexdigest()
+        if expected and expected != digest:
+            raise HTTPException(409, "O catálogo mudou. Revise a prévia novamente.")
+        if expected:
+            for row,before,after in changes:
+                if row is None:
+                    session.add(CatalogProduct(organization=principal.organization, **after))
+                else:
+                    row.description, row.category = after["description"], after["category"]
+                session.add(CatalogAudit(organization=principal.organization, actor=principal.subject,
+                                         code=after["code"], previous=before, current=after))
+        return {"counts":counts, "snapshot":digest, "saved":bool(expected)}

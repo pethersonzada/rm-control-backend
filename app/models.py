@@ -54,6 +54,7 @@ class Occurrence(Base):
     approved_at: Mapped[str | None] = mapped_column(String(30))
     received_at: Mapped[str | None] = mapped_column(String(30))
     returned_at: Mapped[str | None] = mapped_column(String(30))
+    generation_invoice: Mapped[str | None] = mapped_column(String(40))
     bdv: Mapped[str | None] = mapped_column(String(40))
     is_test: Mapped[bool | None] = mapped_column(Boolean)
     source: Mapped[str] = mapped_column(String(20))
@@ -321,3 +322,29 @@ class UnitReferenceAudit(Base):
     previous: Mapped[dict | None] = mapped_column(JSON)
     current: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class DailyReceipt(Base):
+    __tablename__ = "rm_daily_receipts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization: Mapped[str] = mapped_column(String(80))
+    store: Mapped[str] = mapped_column(String(200))
+    day: Mapped[str] = mapped_column(String(10))
+    sequence: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[dict] = mapped_column(JSON)
+    creation_key: Mapped[str] = mapped_column(String(64))
+    creation_hash: Mapped[str] = mapped_column(String(64))
+    creator: Mapped[str] = mapped_column(String(200))
+    __table_args__ = (UniqueConstraint("organization","creator","creation_key",name="uq_daily_key"),
+                      Index("ix_daily_queue","organization","store","day","sequence","id"))
+
+
+class DailyAudit(Base):
+    __tablename__ = "rm_daily_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(ForeignKey("rm_daily_receipts.id"))
+    actor: Mapped[str] = mapped_column(String(200))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True),server_default=func.now())
+    previous: Mapped[dict | None] = mapped_column(JSON)
+    current: Mapped[dict] = mapped_column(JSON)

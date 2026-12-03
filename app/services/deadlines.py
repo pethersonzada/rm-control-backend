@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from app.config import Calendar
 
 
-PENDING = {"AGU. ANALISE", "AGU. RECONFERENCIA", "EM ANALISE", "PENDENTE", "FORA DO PRAZO"}
+PENDING = {"AGU. CONFERENCIA LOJA", "AGU. ANALISE", "AGU. RECONFERENCIA", "EM ANALISE", "PENDENTE", "FORA DO PRAZO"}
 
 
 def overdue_cutoff(calendar: Calendar, today=None):

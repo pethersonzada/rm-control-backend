@@ -62,3 +62,37 @@ def confirm(
 ):
     with request.app.state.limiter.import_slot():
         return imports.confirm(engine, principal, records, idempotency_key)
+
+
+@router.post("/image")
+def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
+    from app.services.ocr import transcribe
+    if not file.size or file.size > 5_000_000:
+        raise HTTPException(413, "Envie uma imagem de até 5 MB.")
+    return {"text": transcribe(file.file)}
+
+
+@router.post("/consolidation/status")
+def consolidation_status(principal: Writer, file: Annotated[UploadFile, File()],
+                         row: Annotated[int, Form(ge=8, le=100_000)], store: Annotated[str, Form(max_length=200)],
+                         code: Annotated[str, Form(pattern=r"^[0-9]{1,40}$")],
+                         plu: Annotated[str, Form(pattern=r"^[0-9]{1,40}$")], engine=Depends(database)):
+    from sqlalchemy.orm import Session
+    from fastapi.responses import Response
+    from app.security import require_store
+    from app.repositories.occurrences import scoped, serialize
+    from app.models import Occurrence
+    from app.config import store_key
+    from app.services.consolidation import update_status
+    require_store(principal, store)
+    with Session(engine) as session:
+        match = session.scalar(scoped(principal).where(Occurrence.store==store_key(store),Occurrence.code==code))
+        if match is None:
+            raise HTTPException(404,"Chamado indisponível.")
+        record = serialize(match)
+    try:
+        content=update_status(file.file,row,record,plu)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":'attachment; filename="consolidacao-atualizada.xlsx"'})

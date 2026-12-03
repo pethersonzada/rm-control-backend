@@ -13,7 +13,7 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from app.config import load_settings
 from app.database import connect
 from app.models import AccessRequest, FirebaseMembership, FinancialReview, NativeTicket, Occurrence, OperationalPolicy, Store, SupplierCheck, UnitReference
-from app.routers import admin, catalog, imports, operations, policies, stores, supplier_checks, tickets, units
+from app.routers import daily, admin, catalog, imports, operations, policies, stores, supplier_checks, tickets, units
 from app.security import RateLimiter, RequestLimits
 
 logger = logging.getLogger("rm_control")
@@ -115,6 +115,7 @@ def create_app(settings=None, engine=None):
                 connection.execute(select(FirebaseMembership.id).limit(1))
         return {"status": "ready"}
 
+    app.include_router(daily.router)
     app.include_router(units.router)
     app.include_router(policies.router)
     app.include_router(supplier_checks.router)

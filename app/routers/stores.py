@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Identity, store_key
 from app.database import database
-from app.models import AccessRequest, FirebaseMembership, NativeTicket, Occurrence, RetiredStoreCode, Store, StoreAudit, SupplierCheck
+from app.models import AccessRequest, FirebaseMembership, NativeTicket, Occurrence, RetiredStoreCode, Store, StoreAudit, DailyReceipt, SupplierCheck
 from app.repositories.occurrences import transaction
 from app.routers.admin import administrator
 from app.security import current_identity
@@ -81,12 +81,12 @@ def save_store(data: StoreInput, principal: Admin, engine=Depends(database)):
             occupied = session.scalar(select(Store.id).filter_by(organization=organization, code=code))
             has_data = any(session.scalar(select(model.id if model is not NativeTicket else model.occurrence_id)
                 .filter_by(organization=organization, store=code).limit(1)) is not None
-                for model in (Occurrence, NativeTicket, SupplierCheck))
+                for model in (Occurrence, NativeTicket, SupplierCheck, DailyReceipt))
             if occupied is not None or has_data or any(code in member.stores for member in members):
                 raise HTTPException(409, "Este código já pertence a outra loja.")
             session.execute(update(Occurrence).filter_by(organization=organization, store=original)
                             .values(store=code, destination=code))
-            for model in (NativeTicket, SupplierCheck):
+            for model in (NativeTicket, SupplierCheck, DailyReceipt):
                 session.execute(update(model).filter_by(organization=organization, store=original).values(store=code))
             for member in members:
                 if original in member.stores:

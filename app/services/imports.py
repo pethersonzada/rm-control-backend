@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.config import store_key
 from app.models import NativeTicket
 from app.services.memberships import lock_organization, reject_retired_code
-from app.services.import_preview import fingerprint
+from app.services.import_preview import fingerprint, older_approval
 from sqlalchemy import select
 from app.repositories import occurrences
 from app.schemas import Record
@@ -44,7 +44,7 @@ def confirm(engine, principal, records, key=None):
         if len(item_keys) != len(record.items) or len({(invoice.number, invoice.series) for invoice in record.invoices}) != len(record.invoices):
             raise HTTPException(422, "Itens ou notas fiscais duplicados no mesmo chamado.")
     ordered = sorted(records, key=lambda record: (store_key(record.destination), record.code))
-    payload = json.dumps([record.model_dump(mode="json", exclude={"expected_snapshot"} if getattr(record, "expected_snapshot", None) is None else set()) for record in ordered], separators=(",", ":"), sort_keys=True)
+    payload = json.dumps([record.model_dump(mode="json", exclude={field for field in ("expected_snapshot","generation_invoice") if getattr(record, field, None) is None}) for record in ordered], separators=(",", ":"), sort_keys=True)
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     with occurrences.transaction(engine) as session:
         lock_organization(session, "tickets", principal.organization)
@@ -76,7 +76,15 @@ def confirm(engine, principal, records, key=None):
                 raise HTTPException(409, "Edite o chamado pela tela de chamados nativos.")
             if previous and previous.source != record.source and previous.items and record.items:
                 raise HTTPException(409, "Um chamado tem itens de outra origem. Faça a conferência manual.")
+            if older_approval(previous, record):
+                raise HTTPException(409, "A aprovação informada é anterior ao registro atual.")
             occurrences.merge(row, record)
-            if previous is None or previous != occurrences.serialize(row):
-                occurrences.audit(session, principal, row, "import", previous.status if previous else None)
+            current = occurrences.serialize(row)
+            if previous != current:
+                before = previous.model_dump(mode="json") if previous else {}
+                after = current.model_dump(mode="json")
+                delta = {field: {"anterior": before.get(field), "atual": value}
+                         for field, value in after.items() if before.get(field) != value}
+                occurrences.audit(session, principal, row, "import", previous.status if previous else None,
+                                  {"origem":record.source,"alteracoes":delta})
     return {"saved": len(records), "replayed": False}

@@ -1,5 +1,6 @@
 """Read-only import comparison and optional lookup for a standalone detail copy."""
 from collections import defaultdict
+from datetime import datetime
 import hashlib
 import json
 
@@ -39,7 +40,17 @@ def detail_seed(engine, principal, code, store=None):
 def fingerprint(record):
     if record is None:
         return "absent"
-    return hashlib.sha256(json.dumps(record.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(record.model_dump(mode="json", exclude={"generation_invoice"} if record.generation_invoice is None else set()), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def older_approval(old, incoming):
+    if not old or not old.approved_at or not incoming.approved_at:
+        return False
+    try:
+        fmt = "%d/%m/%Y %H:%M:%S"
+        return datetime.strptime(incoming.approved_at, fmt) < datetime.strptime(old.approved_at, fmt)
+    except ValueError:
+        return old.approved_at != incoming.approved_at
 
 
 def changes(old, record):
@@ -80,6 +91,7 @@ def compare_preview(engine, principal, result):
     counts = dict(new=0, updated=0, unchanged=0, conflicts=0)
     classifications = []
     reviewed = []
+    auto_safe = bool(records) and not result["warnings"] and not result.get("blocked")
     warnings = result["warnings"]
     grouped = defaultdict(set)
     for record in records:
@@ -101,7 +113,7 @@ def compare_preview(engine, principal, result):
         key = (store_key(record.destination), record.code)
         old = existing.get(key)
         item_keys = {(item.code, item.package) for item in record.items}
-        conflict = (key in seen or key in external or len(item_keys) != len(record.items)
+        conflict = (older_approval(old, record) or key in seen or key in external or len(item_keys) != len(record.items)
                     or record.source == "native" or (old and (old.source == "native" or
                     (old.source != record.source and old.items and record.items))))
         seen.add(key)
@@ -116,7 +128,19 @@ def compare_preview(engine, principal, result):
             state = "updated"
         else:
             state = "unchanged"
+        # Data de inclusão não é data de mudança de status.
+        # Uma cópia posterior pode acrescentar detalhes, mas não prova a ordem dos eventos.
+        if state == "updated":
+            try:
+                fmt = "%d/%m/%Y %H:%M:%S"
+                newer = bool(old.approved_at and record.approved_at and
+                             datetime.strptime(record.approved_at, fmt) > datetime.strptime(old.approved_at, fmt))
+            except ValueError:
+                newer = False
+            auto_safe = auto_safe and newer
+        if state == "conflicts" or record.status == "DESCONHECIDO":
+            auto_safe = False
         reviewed.append({**record.model_dump(mode="json"), "expected_snapshot": fingerprint(old)})
         counts[state] += 1
         classifications.append({"code": record.code, "destination": record.destination, "state": state})
-    return {**result, "records": reviewed, "comparison": counts, "classifications": classifications}
+    return {**result, "records": reviewed, "comparison": counts, "classifications": classifications, "auto_safe": auto_safe}
