@@ -8,7 +8,7 @@ from app.config import Identity
 from app.database import database
 from app.schemas import ImportRecord, Paste, Spreadsheet
 from app.security import writer
-from app.services import imports, import_preview
+from app.services import imports, import_preview, official_approvals
 
 router = APIRouter(prefix="/imports")
 Writer = Annotated[Identity, Depends(writer)]
@@ -198,3 +198,12 @@ def divergence_document(principal: Writer, file: Annotated[UploadFile, File()],
         raise HTTPException(422,str(error)) from None
     return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition":'attachment; filename="divergencia.xlsx"'})
+
+@router.post("/approvals/preview")
+def approval_preview(body: official_approvals.ApprovalBatch, principal: Writer, engine=Depends(database)):
+    return official_approvals.preview(engine,principal,body)
+
+
+@router.post("/approvals/confirm")
+def approval_confirm(body: official_approvals.ApprovalBatch, principal: Writer, engine=Depends(database)):
+    return official_approvals.confirm(engine,principal,body)

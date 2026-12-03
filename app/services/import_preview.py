@@ -161,6 +161,7 @@ def changes(old, record):
                     proposed[field] = getattr(known, field)
         if proposed["category"] is None:
             proposed["category"] = known.category
+        proposed["official_approval"] = known.official_approval if item.quantity == known.quantity else None
         if proposed != known.model_dump():
             return True
     return not {(item.number, item.series) for item in record.invoices} <= {
@@ -194,6 +195,7 @@ def compare_preview(engine, principal, result):
                 )))
     seen = set()
     for record in records:
+        record.official_status = record.status if record.source=="clipboard" and record.status!="DESCONHECIDO" else None
         key = (store_key(record.destination), record.code)
         old = existing.get(key)
         item_keys = {(item.code, item.package) for item in record.items}

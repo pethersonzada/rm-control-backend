@@ -101,3 +101,10 @@ Essas consultas não alteram registros. Verifique os códigos HTTP antes de test
 ## Evolução do recebimento
 
 Consulte [arquitetura](ARCHITECTURE.md), [regras operacionais](BUSINESS_RULES.md) e [design](DESIGN.md).
+
+
+### Compatibilidade institucional (P0)
+
+A análise de consolidação recebe uma cópia XLSX e retorna os intervalos exatos e um fingerprint; a geração revalida os dados e só escreve nas linhas pré-formatadas. A emissão de divergências preenche a aba institucional original (12 itens por página), preservando as demais partes do documento. A exportação PDF deve ser feita pela impressão do Excel, após conferência; não há conversor de PDF validado no servidor. Os modelos e prints enviados são temporários e não devem ser commitados.
+
+A migration 0012 adiciona status oficial e decisão oficial por item como campos independentes. Cores de prints são evidências candidatas; a confirmação exige escolha de loja/chamado, associação única do PLU e revisão de conflitos, registrada em auditoria. Os dados antigos não são retroativamente classificados sem evidência. O comando de inicialização do Render aplica as migrations pendentes antes de iniciar a API; confirme o ambiente e a versão de Alembic antes de operar.

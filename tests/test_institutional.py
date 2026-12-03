@@ -88,3 +88,10 @@ def test_colors_require_two_edges_and_product_row():
     assert approval_candidates(image,data)==[{"plu":"12345","approval":"REPROVADO"},{"plu":"23456","approval":"APROVADO"}]
     d.rectangle((980,90,999,110),fill="white")
     assert approval_candidates(image,data)==[{"plu":"23456","approval":"APROVADO"}]
+
+def test_contiguous_rows_are_copied_in_blocks():
+    original=fixture()
+    plan=consolidation(original,[record("100","92"),record("101","93")],only_preview=True)
+    assert plan["inserted"]==2 and plan["updated"]==0
+    assert [b["range"] for b in plan["blocks"]]==["A9:D10","G9:L10","P9:P10"]
+    assert "\r\n" in plan["blocks"][0]["text"]

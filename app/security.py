@@ -100,6 +100,8 @@ class RequestLimits:
         "/imports/consolidation/plan": 21_010_000,
         "/imports/consolidation/fill": 21_010_000,
         "/imports/divergence/document": 21_040_000,
+        "/imports/approvals/preview": 100_000,
+        "/imports/approvals/confirm": 100_000,
         "/imports/confirm": 12_000_000,
         "/inventory/reconcile": 2_000_000,
         "/tickets": 2_000_000,

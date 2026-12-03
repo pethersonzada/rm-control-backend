@@ -189,6 +189,9 @@ def merge(row: Occurrence, record: Record):
                     data[field] = getattr(current, field)
         if item.category is None:
             data["category"] = current.category
+        # Print decisions are confirmed in a separate audited action. Partial
+        # imports never erase them; changed quantities require a new review.
+        data["official_approval"] = current.official_approval if item.quantity == current.quantity else None
         for field, value in data.items():
             setattr(current, field, value)
 

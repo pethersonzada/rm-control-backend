@@ -185,10 +185,16 @@ def tsv_cell(value, number=False):
 
 def get_blocks(rows):
     blocks=[]
+    runs=[]
     for n,values in rows:
+        if not runs or runs[-1][-1][0]+1!=n:
+            runs.append([])
+        runs[-1].append((n,values))
+    for run in runs:
+        first,last=run[0][0],run[-1][0]
         for cols in BLOCKS:
-            key=f"{cols[0]}{n}:{cols[-1]}{n}" if len(cols)>1 else f"{cols}{n}"
-            data="\t".join(tsv_cell(values.get(c,""),c in "IJ") for c in cols)
+            key=f"{cols[0]}{first}:{cols[-1]}{last}" if len(cols)>1 or first!=last else f"{cols}{first}"
+            data="\r\n".join("\t".join(tsv_cell(values.get(c,""),c in "IJ") for c in cols) for _,values in run)
             blocks.append({"range":key,"text":data})
     return blocks
 
@@ -227,8 +233,9 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                       and all(tab.cells.get(c+str(n)) is not None and tab.cells[c+str(n)].find(NS+"f") is not None for c in "EFMNO")):
                     blank.append(n)
             blank=[n for n in blank if n>last]
-            planned=[]; blocks=[]; warnings=[]
+            planned=[]; blocks=[]; warnings=[]; updated=0
             for key,record in lookup.items():
+                status=record.official_status if getattr(record,"official_status",None) else record.status
                 old=existing.get(key,[])
                 counts=Counter(i.code for i in record.items)
                 if old:
@@ -237,9 +244,10 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                         warnings.append(f"Chamado {record.code}: itens divergentes; nenhuma linha modificada.")
                         continue
                     for n,values in old:
-                        if normalize(values["L"])!=normalize(record.status):
-                            tab.set("L"+str(n),record.status)
-                            blocks.append({"range":f"L{n}","text":tsv_cell(record.status)})
+                        if normalize(values["L"])!=normalize(status):
+                            tab.set("L"+str(n),status)
+                            blocks.append({"range":f"L{n}","text":tsv_cell(status)})
+                            updated+=1
                     continue
                 if len(blank)<len(record.items):
                     raise ValueError("Capacidade de linhas pré-formatadas insuficiente. O modelo não foi alterado.")
@@ -258,7 +266,7 @@ def consolidation(file, records, *, only_preview=False, expected=None):
                     values={"A":record.received_at or "", "B":store_label, "C":record.bdv or "",
                             "D":item.code, "G":record.reason, "H":item.package, "I":str(item.quantity),
                             "J":str(total) if total is not None else "", "K":record.code,
-                            "L":record.status, "P":record.origin}
+                            "L":status, "P":record.origin}
                     for c,value in values.items():
                         ref=c+str(n)
                         if c=="A": tab.date(ref,value)
@@ -269,7 +277,7 @@ def consolidation(file, records, *, only_preview=False, expected=None):
             blocks.extend(get_blocks(planned))
             if not tab.edits:
                 warnings.append("Nenhuma alteração segura identificada.")
-            plan={"inserted":len(planned),"updated":len(blocks)-len(planned)*len(BLOCKS),
+            plan={"inserted":len(planned),"updated":updated,
                   "blocks":blocks,"warnings":warnings}
             # Include the exact workbook bytes in the plan fingerprint, not just row numbers.
             file.seek(0)

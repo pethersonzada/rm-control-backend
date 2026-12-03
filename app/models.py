@@ -50,6 +50,7 @@ class Occurrence(Base):
     load: Mapped[str] = mapped_column(String(80))
     reason: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(80))
+    official_status: Mapped[str | None] = mapped_column(String(80))
     included_at: Mapped[str | None] = mapped_column(String(30))
     approved_at: Mapped[str | None] = mapped_column(String(30))
     received_at: Mapped[str | None] = mapped_column(String(30))
@@ -77,6 +78,7 @@ class OccurrenceItem(Base):
     total: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     unit_value: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     category: Mapped[str | None] = mapped_column(String(200))
+    official_approval: Mapped[str | None] = mapped_column(String(20))
 
 
 class OccurrenceInvoice(Base):

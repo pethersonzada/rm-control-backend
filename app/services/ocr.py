@@ -63,18 +63,23 @@ def read_image(file):
             if image.width*image.height>6_000_000 or getattr(image,"n_frames",1)!=1:
                 raise HTTPException(413,"Envie um único quadro com até seis megapixels.")
             rgb=image.convert("RGB")
+            # Small D-Supply screenshots have tiny labels. Upscale for OCR;
+            # use the same coordinates on the resampled image for color evidence.
+            scale=3 if rgb.width*rgb.height<=1_000_000 else 2 if rgb.width*rgb.height<=2_000_000 else 1
+            if scale>1:
+                rgb=rgb.resize((rgb.width*scale,rgb.height*scale),Image.Resampling.LANCZOS)
             clean=io.BytesIO();rgb.save(clean,format="PNG")
     except (UnidentifiedImageError,OSError,Image.DecompressionBombError,ValueError):
         raise HTTPException(422,"Imagem inválida ou formato não aceito.") from None
-    def run(mode):
+    def run(mode,psm="6"):
         try:
-            result=subprocess.run(["tesseract","stdin","stdout","-l","por+eng","--psm","6",*mode],
+            result=subprocess.run(["tesseract","stdin","stdout","-l","por+eng","--psm",psm,*mode],
                                   input=clean.getvalue(),capture_output=True,timeout=18,check=True)
         except (OSError,subprocess.SubprocessError):
             raise HTTPException(503,"Leitura local indisponível. Cole o texto da listagem.") from None
         return result.stdout.decode("utf-8",errors="replace")
     text=re.sub(r"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)","[omitido]",run([]).strip())
-    return {"text":text,"approvals":approval_candidates(rgb,run(["tsv"]))}
+    return {"text":text,"approvals":approval_candidates(rgb,run(["tsv"],"11"))}
 
 def transcribe(file):
     return read_image(file)["text"]

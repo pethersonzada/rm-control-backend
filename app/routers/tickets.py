@@ -78,7 +78,7 @@ def make_record(data, code, status, included):
     return Record(
         code=code, destination=data.destination, origin=data.origin, load=data.load, bdv=data.bdv,
         reason=data.reason.strip().upper(), received_at=data.received_at.strftime("%d/%m/%Y"),
-        included_at=included, status=status, items=data.items, invoices=data.invoices, source="native",
+        included_at=included, status=status, items=[item.model_copy(update={"official_approval":None}) for item in data.items], invoices=data.invoices, source="native",
     )
 
 
@@ -90,7 +90,7 @@ def create_ticket(data: TicketInput, principal: Writer, engine=Depends(database)
     checked(data)
     require_store(principal, data.destination)
     store = store_key(data.destination)
-    digest = hashlib.sha256(json.dumps(data.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(data.model_dump(mode="json",exclude={"items":{"__all__":{"official_approval"}}}), sort_keys=True).encode()).hexdigest()
     # Stable numeric identifier derived from the authenticated request key, not an official external number.
     code = "9" + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{principal.organization}/{principal.subject}/{idempotency_key}").int).zfill(39)
     with occurrences.transaction(engine) as session:
@@ -139,10 +139,11 @@ def edit_ticket(code: str, data: TicketEdit, principal: Writer, engine=Depends(d
         record = make_record(data, code, row.status, row.included_at)
         # Keep the current status and lifecycle dates; edits replace only the explicit form fields.
         row.origin, row.load, row.bdv, row.reason, row.received_at = record.origin, record.load, record.bdv, record.reason, record.received_at
+        decisions={(item.code,item.package,item.quantity):item.official_approval for item in row.items}
         row.items.clear()
         row.invoices.clear()
         session.flush()
-        row.items.extend(OccurrenceItem(**item.model_dump()) for item in record.items)
+        row.items.extend(OccurrenceItem(**{**item.model_dump(),"official_approval":decisions.get((item.code,item.package,item.quantity))}) for item in record.items)
         row.invoices.extend(OccurrenceInvoice(**invoice.model_dump()) for invoice in record.invoices)
         meta.external_code, meta.revision = data.external_code, meta.revision + 1
         current = occurrences.serialize(row).model_dump(mode="json")

@@ -44,7 +44,15 @@ def confirm(engine, principal, records, key=None):
         if len(item_keys) != len(record.items) or len({(invoice.number, invoice.series) for invoice in record.invoices}) != len(record.invoices):
             raise HTTPException(422, "Itens ou notas fiscais duplicados no mesmo chamado.")
     ordered = sorted(records, key=lambda record: (store_key(record.destination), record.code))
-    payload = json.dumps([record.model_dump(mode="json", exclude={field for field in ("expected_snapshot","generation_invoice") if getattr(record, field, None) is None}) for record in ordered], separators=(",", ":"), sort_keys=True)
+    def digest_record(record):
+        data=record.model_dump(mode="json",exclude={field for field in ("expected_snapshot","generation_invoice") if getattr(record,field,None) is None})
+        # Keep old idempotency keys compatible. Official evidence is established
+        # by this service or by the explicit approval endpoint, not request fields.
+        data.pop("official_status",None)
+        for item in data["items"]:
+            item.pop("official_approval",None)
+        return data
+    payload = json.dumps([digest_record(record) for record in ordered], separators=(",", ":"), sort_keys=True)
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     with occurrences.transaction(engine) as session:
         lock_organization(session, "tickets", principal.organization)
@@ -60,6 +68,9 @@ def confirm(engine, principal, records, key=None):
         for incoming in ordered:
             expected = getattr(incoming, "expected_snapshot", None)
             record = Record.model_validate(incoming.model_dump(exclude={"expected_snapshot"}))
+            record.official_status = record.status if record.source=="clipboard" and record.status!="DESCONHECIDO" else None
+            for item in record.items:
+                item.official_approval=None
             if expected is not None:
                 known = occurrences.locked(session, principal, store_key(record.destination), record.code)
                 if fingerprint(occurrences.serialize(known) if known else None) != expected:
