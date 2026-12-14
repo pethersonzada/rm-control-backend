@@ -105,6 +105,7 @@ class RequestLimits:
         "/imports/confirm": 12_000_000,
         "/inventory/reconcile": 2_000_000,
         "/tickets": 2_000_000,
+        "/templates": 5_050_000,
         "/admin/catalog/batch": 2_000_000,
     }
 
@@ -131,7 +132,7 @@ class RequestLimits:
             principal = await run_in_threadpool(authenticate, request)
             if path.startswith("/admin/") and (principal.role != "admin" or not principal.firebase_uid):
                 raise HTTPException(403, "Acesso administrativo restrito.")
-            if path.startswith("/imports/") or (path.startswith("/tickets") and request.method in {"POST", "PUT"}) or request.method == "PATCH":
+            if path.startswith("/imports/") or (path.startswith("/templates") and request.method == "POST") or (path.startswith("/tickets") and request.method in {"POST", "PUT"}) or request.method == "PATCH":
                 can_write(principal)
             request.state.principal = principal
             limit = self.limits.get(path, 2_000_000 if path.startswith('/tickets/') and request.method == 'PUT' else 16384)

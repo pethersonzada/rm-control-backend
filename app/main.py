@@ -13,8 +13,8 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from app.config import load_settings
 from app.database import connect
-from app.models import DailyReceipt, OccurrenceItem, AccessRequest, FirebaseMembership, FinancialReview, NativeTicket, Occurrence, OperationalPolicy, Store, SupplierCheck, UnitReference
-from app.routers import daily, admin, catalog, imports, operations, policies, stores, supplier_checks, tickets, units
+from app.models import InstitutionalTemplate, InstitutionalDocument, DailyReceipt, OccurrenceItem, AccessRequest, FirebaseMembership, FinancialReview, NativeTicket, Occurrence, OperationalPolicy, Store, SupplierCheck, UnitReference
+from app.routers import templates, daily, admin, catalog, imports, operations, policies, stores, supplier_checks, tickets, units
 from app.security import RateLimiter, RequestLimits
 
 logger = logging.getLogger("rm_control")
@@ -119,6 +119,8 @@ def create_app(settings=None, engine=None):
             connection.execute(select(Occurrence.id,Occurrence.generation_invoice,Occurrence.official_status).limit(1))
             connection.execute(select(OccurrenceItem.official_approval).limit(1))
             connection.execute(select(DailyReceipt.id).limit(1))
+            connection.execute(select(InstitutionalTemplate.id).limit(1))
+            connection.execute(select(InstitutionalDocument.id).limit(1))
             connection.execute(select(NativeTicket.occurrence_id).limit(1))
             connection.execute(select(SupplierCheck.id).limit(1))
             connection.execute(select(OperationalPolicy.organization).limit(1))
@@ -130,6 +132,7 @@ def create_app(settings=None, engine=None):
                 connection.execute(select(FirebaseMembership.id).limit(1))
         return {"status": "ready"}
 
+    app.include_router(templates.router)
     app.include_router(daily.router)
     app.include_router(units.router)
     app.include_router(policies.router)

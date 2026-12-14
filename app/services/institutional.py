@@ -10,6 +10,7 @@ import re
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, BadZipFile
 
+from pydantic import BaseModel, ConfigDict, Field
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 from app.config import store_key
@@ -29,6 +30,23 @@ FORM_ANCHORS = {"E2":"DIVERGÊNCIAS DE RECEBIMENTO", "B5":"Nº DA LOJA:",
                 "C9":"COD. PRODUTO", "E9":"DESCRIÇÃO DO PRODUTO",
                 "H10":"QTD. NOTA FISCAL", "I10":"QTD. CONFERIDA", "J10":"QTD.DIVERGENTE",
                 "K9":"VALOR DIVERGENTE"}
+
+class Quantities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: str = Field(max_length=80)
+    received: str = Field(max_length=80)
+    difference: str = Field(max_length=80)
+
+
+class DivergenceFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_name: str = Field(min_length=1,max_length=120)
+    manager: str = Field(max_length=120)
+    responsible: str = Field(max_length=120)
+    supplier: str = Field(max_length=200)
+    invoices: str = Field(max_length=200)
+    quantities: list[Quantities] = Field(max_length=12)
+
 
 class Template:
     def __init__(self, source, sheet):
@@ -102,6 +120,8 @@ class Template:
         return True
 
     def set(self, ref, value):
+        if self.allowed is not None and ref not in self.allowed:
+            raise ValueError(f"Célula {ref} fora do mapa autorizado da versão.")
         if not self.editable(ref):
             raise ValueError(f"Célula {ref} ausente, mesclada ou calculada.")
         if value is None:
@@ -173,7 +193,8 @@ class Template:
         else:
             self.set(ref,value)
 
-    def begin(self):
+    def begin(self, allowed=None):
+        self.allowed=allowed
         self.numeric=set()
         return self
 
@@ -200,15 +221,27 @@ def get_blocks(rows):
             blocks.append({"range":key,"text":data})
     return blocks
 
-def consolidation(file, records, *, only_preview=False, expected=None):
+def check_layout(tab,kind):
+    if kind=="consolidacao":
+        if any(normalize(tab.value(c+"7"))!=normalize(label) for c,label in COLUMNS.items()):
+            raise ValueError("Cabeçalho institucional incompatível.")
+        for c,label in {"E":"DESCRIÇÃO PRODUTO","F":"CATEGORIA","M":"DATA RETORNO CD","N":"PRAZO X STATUS","O":"DIAS EM ABERTO"}.items():
+            if normalize(tab.value(c+"7"))!=normalize(label):
+                raise ValueError("Colunas calculadas incompatíveis.")
+    elif kind=="divergencia":
+        if any(normalize(tab.value(ref))!=normalize(label) for ref,label in FORM_ANCHORS.items()):
+            raise ValueError("Formulário institucional incompatível.")
+        if "FOR-" not in tab.value("J2") or "001" not in tab.value("J2"):
+            raise ValueError("Código do formulário incompatível.")
+    else:
+        raise ValueError("Tipo de modelo não suportado.")
+
+
+def consolidation(file, records, *, only_preview=False, expected=None, allowed=None):
     try:
         with ZipFile(file) as z:
-            tab=Template(z,SHEET).begin()
-            if any(normalize(tab.value(c+"7"))!=normalize(label) for c,label in COLUMNS.items()):
-                raise ValueError("Cabeçalho institucional incompatível.")
-            for c,label in {"E":"DESCRIÇÃO PRODUTO","F":"CATEGORIA","M":"DATA RETORNO CD","N":"PRAZO X STATUS","O":"DIAS EM ABERTO"}.items():
-                if normalize(tab.value(c+"7"))!=normalize(label):
-                    raise ValueError("Colunas calculadas incompatíveis.")
+            tab=Template(z,SHEET).begin(allowed)
+            check_layout(tab,"consolidacao")
             lookup={}
             for record in records:
                 if record.items and normalize(record.status)!="DESCONHECIDO":
@@ -307,14 +340,11 @@ def consolidation(file, records, *, only_preview=False, expected=None):
     except (BadZipFile, KeyError, ET.ParseError, DefusedXmlException, OSError):
         raise ValueError("Modelo XLSX incompatível.") from None
 
-def divergence(file, record, details, page=1):
+def divergence(file, record, details, page=1, *, allowed=None):
     try:
         with ZipFile(file) as z:
-            tab=Template(z,FORM).begin()
-            if any(normalize(tab.value(ref))!=normalize(label) for ref,label in FORM_ANCHORS.items()):
-                raise ValueError("Formulário institucional incompatível.")
-            if "FOR-" not in tab.value("J2") or "001" not in tab.value("J2"):
-                raise ValueError("Código do formulário incompatível.")
+            tab=Template(z,FORM).begin(allowed)
+            check_layout(tab,"divergencia")
             start=(page-1)*12
             items=record.items[start:start+12]
             if page<1 or not items:

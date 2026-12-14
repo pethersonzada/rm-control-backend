@@ -44,7 +44,7 @@ jobs:
             docker exec "$PG_CONTAINER" psql -U postgres -d "$db" -At -v ON_ERROR_STOP=1 -c "SELECT version_num FROM alembic_version; SELECT organization,store,code,status,official_status IS NULL FROM rm_occurrences ORDER BY id;" > "$RUNNER_TEMP/$db.txt"
           done
           diff -u "$RUNNER_TEMP/rm_backup_test.txt" "$RUNNER_TEMP/rm_restore_test.txt"
-          grep -Fx '0012' "$RUNNER_TEMP/rm_restore_test.txt"
+          grep -Fx '0013' "$RUNNER_TEMP/rm_restore_test.txt"
           grep -Fx 'qa|2|000123|AGU. ANALISE|t' "$RUNNER_TEMP/rm_restore_test.txt"
           rm -f "$RUNNER_TEMP/rm-backup.dump" "$RUNNER_TEMP/rm_backup_test.txt" "$RUNNER_TEMP/rm_restore_test.txt"
           echo 'Backup e restauração sintéticos: íntegros.'
