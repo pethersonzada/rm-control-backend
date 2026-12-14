@@ -89,3 +89,26 @@ def test_versioned_divergence_requires_map_and_preview(workspace):
         assert b"C11:D11" in xml and b"ANTIGO" not in xml
     restricted=register(client,"divergencia",ranges=["E5"]).json()
     assert client.post("/templates/"+str(restricted["id"])+"/preview",json=body,headers=headers()).status_code==422
+
+
+def test_concurrent_emission_and_stale_preview(workspace):
+    from concurrent.futures import ThreadPoolExecutor
+    client,_=workspace
+    seed(client)
+    version=register(client).json()
+    path="/templates/"+str(version["id"])
+    body={"store":"3","codes":["100"]}
+    plan=client.post(path+"/preview",json=body,headers=headers()).json()
+    body["expected"]=plan["fingerprint"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses=list(pool.map(lambda _:client.post(path+"/generate",json=body,headers=headers()),range(2)))
+    # A saturated workbook slot may return a bounded 429; retry that request after completion.
+    assert all(r.status_code in (200,429) for r in responses)
+    assert any(r.status_code==200 for r in responses)
+    if any(r.status_code==429 for r in responses):
+        responses=[r if r.status_code==200 else client.post(path+"/generate",json=body,headers=headers()) for r in responses]
+    assert all(r.status_code==200 for r in responses)
+    assert len({r.json()["id"] for r in responses})==1
+    assert len(client.get(path+"/documents?store=3",headers=headers()).json()["records"])==1
+    assert client.patch("/occurrences/100/status?store=3",json={"status":"APROVADO","expected_status":"AGU. ANALISE"},headers=headers()).status_code==200
+    assert client.post(path+"/generate",json=body,headers=headers()).status_code==409

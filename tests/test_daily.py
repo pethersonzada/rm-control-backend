@@ -53,3 +53,19 @@ def test_daily_filters_cancellation_history_and_isolation(workspace):
     rows=list(load_workbook(BytesIO(xlsx.content),read_only=True).active.values)
     assert len(rows)==3 and rows[0][-3:]==("Horário programado","Início da conferência","Motivo do atraso")
     assert rows[1][-1]=="Atraso sintético"
+
+
+def test_daily_concurrent_revision_and_invalid_completion(workspace):
+    from concurrent.futures import ThreadPoolExecutor
+    client,_=workspace
+    data=dict(day="2026-01-12",store="2",sequence=1,supplier="QA",status="AGUARDANDO")
+    auth={**headers(),"Idempotency-Key":"rc1-receipt"}
+    assert client.post("/receipts",json={**data,"finished":"09:00"},headers=auth).status_code==422
+    row=client.post("/receipts",json=data,headers=auth).json()
+    path=f"/receipts/{row['id']}?revision=1"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes=list(pool.map(lambda note:client.put(path,json={**data,"status":"RECEBIDO","notes":note},headers=auth).status_code,["A","B"]))
+    assert sorted(codes)==[200,409]
+    path=f"/receipts/{row['id']}?revision=2"
+    assert client.put(path,json=data,headers=auth).status_code==422
+    assert client.put(path,json={**data,"reason":"Correção QA"},headers=auth).status_code==200

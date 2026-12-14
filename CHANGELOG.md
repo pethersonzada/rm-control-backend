@@ -35,3 +35,9 @@
 - Correlaciona respostas e logs por identificador de requisição gerado no servidor.
 - Mantém CORS restrito também em erros inesperados e contabiliza sua latência.
 - Restringe a suíte PostgreSQL destrutiva a loopback e adiciona regressão de upgrade de 0011 para 0012 com registros sintéticos preexistentes.
+
+## RC1 (candidata em revisão)
+
+- Validação preventiva de arquivos XLSX e OOXML, testes de emissão concorrente e prévia desatualizada.
+- Teste específico da atualização 0012–0013 com dados preexistentes e verificação de constraints.
+- Proteção de situação oficial contra regressões de importação e correções auditáveis de recebimentos.

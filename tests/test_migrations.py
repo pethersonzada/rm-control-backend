@@ -44,3 +44,36 @@ def test_upgrade_0011_preserves_records_and_unknown_evidence(workspace):
         assert item.quantity == Decimal("1.25")
         assert item.total is None
         assert item.official_approval is None
+
+
+def test_upgrade_0012_to_0013_is_additive_and_preserves_legacy_contract(workspace):
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import IntegrityError
+    import pytest
+    client,engine=workspace
+    migration=Config("alembic.ini")
+    command.downgrade(migration,"0012")
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO rm_occurrences (id,organization,store,code,origin,destination,load,reason,status,source) VALUES (1,'alpha','2','00001','QA','2','1','FALTA','AGU. ANALISE','clipboard')"))
+        c.execute(text("INSERT INTO rm_occurrence_items (id,occurrence_id,code,description,quantity,package,total) VALUES (1,1,'00004','QA',1.25,'CX',NULL)"))
+        before=c.execute(text("SELECT id,code,status,official_status FROM rm_occurrences")).all()
+    command.upgrade(migration,"0013")
+    command.check(migration)
+    inspector=inspect(engine)
+    assert {x["name"] for x in inspector.get_unique_constraints("rm_institutional_templates")}=={"uq_rm_template_version","uq_rm_template_content"}
+    assert inspector.get_foreign_keys("rm_institutional_documents")[0]["referred_table"]=="rm_institutional_templates"
+    with engine.begin() as c:
+        assert c.execute(text("SELECT id,code,status,official_status FROM rm_occurrences")).all()==before
+        item=c.execute(text("SELECT code,quantity,total,official_approval FROM rm_occurrence_items")).one()
+        assert item[0]=="00004" and Decimal(str(item[1]))==Decimal("1.25") and item[2:] == (None,None)
+        # Exercise the previous schema's write contract on the additive schema.
+        c.execute(text("UPDATE rm_occurrences SET status='PENDENTE' WHERE id=1"))
+    from conftest import headers
+    assert client.get("/occurrences?store=2",headers=headers()).json()["records"][0]["status"]=="PENDENTE"
+    if engine.dialect.name=="postgresql":
+        with pytest.raises(IntegrityError):
+            with engine.begin() as c:
+                c.execute(text("INSERT INTO rm_institutional_documents (template_id,fingerprint,sha256,records,content,actor) VALUES (999,'a','b','[]',decode('00','hex'),'QA')"))
+        # Failed write rolls back without affecting the previous records.
+        with engine.connect() as c:
+            assert c.execute(text("SELECT count(*) FROM rm_occurrences")).scalar()==1

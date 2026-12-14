@@ -74,6 +74,8 @@ def history(receipt_id:int,principal:Principal,engine:Database,store:str,offset:
 
 def validate(session,user,data,store):
     reject_retired_code(session,user.organization,store)
+    if data.finished and data.status in {"AGUARDANDO","NAO_RECEBIDO"}:
+        raise HTTPException(422,"Conclusão registrada é incompatível com esta situação.")
     if data.status == "CANCELADO" and not data.reason:
         raise HTTPException(422,"Informe o motivo do cancelamento.")
     if data.ticket and not session.scalar(select(Occurrence.id).filter_by(organization=user.organization,store=store,code=data.ticket)):
@@ -108,6 +110,8 @@ def edit(receipt_id:int,data:Receipt,revision:Annotated[int,Query(ge=1)],princip
         if row.revision!=revision: raise HTTPException(409,"Recebimento alterado. Atualize a fila.")
         validate(session,principal,data,store)
         before=public(row)
+        if before["status"] in {"RECEBIDO","NAO_RECEBIDO","CANCELADO"} and data.status=="AGUARDANDO" and not data.reason:
+            raise HTTPException(422,"Informe o motivo da reabertura.")
         row.day=data.day.isoformat(); row.sequence=data.sequence; row.payload=data.model_dump(mode="json"); row.revision+=1
         session.add(DailyAudit(receipt_id=row.id,actor=principal.subject,previous=before,current=public(row)))
         return public(row)

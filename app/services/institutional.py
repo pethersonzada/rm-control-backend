@@ -16,6 +16,8 @@ from defusedxml.common import DefusedXmlException
 from app.config import store_key
 from app.spreadsheet import normalize
 from app.services.consolidation import NS, REL, SHEET
+from app.services.xlsx_archive import validate_parts
+from openpyxl.utils.cell import range_boundaries
 
 FORM = "Doc_Divergências de Recebimento"
 COLUMNS = dict(zip("ABCDGHIJKLP", (
@@ -51,12 +53,11 @@ class DivergenceFields(BaseModel):
 class Template:
     def __init__(self, source, sheet):
         self.source = source
-        self.parts = source.infolist()
-        if (len(self.parts)>400 or len(set(source.namelist()))!=len(self.parts) or
-                sum(p.file_size for p in self.parts)>210_000_000 or
-                any(p.flag_bits & 1 or p.file_size>50_000_000 or "vbaproject" in p.filename.lower()
-                    or p.filename.lower().startswith("_xmlsignatures/") for p in self.parts)):
-            raise ValueError("Modelo excessivo, assinado ou não suportado.")
+        self.parts = validate_parts(source,max_total=48_000_000,max_part=16_000_000,institutional=True)
+        for name in source.namelist():
+            if name.lower().endswith(".rels") and any(
+                    rel.get("TargetMode","").lower()=="external" for rel in ET.fromstring(source.read(name))):
+                raise ValueError("Modelo com relacionamentos externos não suportado.")
         self.book = ET.fromstring(source.read("xl/workbook.xml"))
         tab = next((s for s in self.book.findall(".//"+NS+"sheet")
                     if s.get("name")==sheet and s.get("state","visible")=="visible"), None)
@@ -74,13 +75,26 @@ class Template:
             self.strings = ["".join(t.text or "" for t in si.iter(NS+"t"))
                             for si in ET.fromstring(source.read("xl/sharedStrings.xml"))]
         self.root = ET.fromstring(self.xml)
-        self.cells = {c.get("r"):c for c in self.root.iter(NS+"c")}
+        cells=list(self.root.iter(NS+"c"))
+        if len(cells)>250_000 or any(not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}",c.get("r","")) for c in cells):
+            raise ValueError("Estrutura de células inválida ou excessiva.")
+        self.cells = {c.get("r"):c for c in cells}
+        if len(self.cells)!=len(cells):
+            raise ValueError("Células duplicadas no modelo.")
         self.raw = {m[1].decode():m for m in CELL.finditer(self.xml)}
         self.edits = {}
         self.merged = []
         for m in self.root.iter(NS+"mergeCell"):
-            a,b = m.get("ref").split(":")
+            ref=m.get("ref","")
+            if not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}:[A-Z]{1,3}[1-9][0-9]{0,6}",ref):
+                raise ValueError("Mesclagem inválida no modelo.")
+            left,top,right,bottom=range_boundaries(ref)
+            if left>right or top>bottom or right>16384 or bottom>1048576:
+                raise ValueError("Mesclagem inválida no modelo.")
+            a,b=ref.split(":")
             self.merged.append((a,b))
+            if len(self.merged)>1000:
+                raise ValueError("Modelo com excesso de mesclagens.")
         props = self.book.find(NS+"workbookPr")
         self.epoch = datetime(1904,1,1) if props is not None and props.get("date1904") in {"1","true"} else datetime(1899,12,30)
 
