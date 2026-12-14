@@ -133,3 +133,43 @@ def test_limits_and_redaction(workspace):
     for _ in range(60):
         assert client.get("/me").status_code == 401
     assert client.get("/me").status_code == 429
+
+
+def test_request_correlation_and_redaction(workspace, caplog):
+    from dataclasses import replace
+    import re
+
+    original, engine = workspace
+    origin = "https://qa.example.invalid"
+    settings = replace(original.app.state.settings, origins=(origin,))
+    app = create_app(settings, engine)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    @app.get("/qa-failure")
+    def qa_failure():
+        raise RuntimeError("synthetic-private-error")
+
+    caplog.set_level("INFO", logger="rm_control")
+    supplied = "synthetic-untrusted-request-id"
+    cases = [
+        (client.get("/health", headers={"Origin": origin, "X-Request-ID": supplied}), 200),
+        (client.get("/me", headers={"Origin": origin}), 401),
+        (client.get("/occurrences?from_date=broken", headers={**headers(), "Origin": origin}), 422),
+        (client.get("/qa-failure", headers={**headers(), "Origin": origin}), 500),
+    ]
+    identifiers = set()
+    for response, expected in cases:
+        assert response.status_code == expected
+        identifier = response.headers["X-Request-ID"]
+        assert re.fullmatch(r"[0-9a-f]{32}", identifier)
+        assert identifier not in identifiers
+        identifiers.add(identifier)
+        assert identifier in caplog.text
+        assert response.headers["Access-Control-Allow-Origin"] == origin
+        assert "x-request-id" in response.headers["Access-Control-Expose-Headers"].lower()
+    assert supplied not in caplog.text
+    assert "synthetic-private-error" not in caplog.text
+    assert "synthetic-private-error" not in cases[-1][0].text
+    denied = client.get("/qa-failure", headers={**headers(), "Origin": "https://denied.example.invalid"})
+    assert denied.status_code == 500
+    assert "Access-Control-Allow-Origin" not in denied.headers

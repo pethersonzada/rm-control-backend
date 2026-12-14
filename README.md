@@ -4,7 +4,7 @@ API proprietária de importação e gestão de ocorrências logísticas.
 
 ## Ambientes e saúde
 
-`GET /health` retorna 200 quando o servidor está ativo. `GET /ready` retorna 200 após habilitar a operação e aplicar as migrações. Na Vercel esta aplicação é desativada para operação e só a saúde está disponível para a demo. O projeto público não compartilha persistência com o operacional. A API responde 503 quando a configuração ou o banco não está disponível.
+`GET /health` retorna 200 quando o servidor está ativo. `GET /ready` retorna 200 após habilitar a operação e aplicar as migrações. Na Vercel esta aplicação é desativada para operação e só a saúde está disponível para a demo. O projeto público não compartilha persistência com o operacional. A API responde 503 quando a configuração ou o banco não está disponível. Cada requisição recebe um identificador opaco gerado pelo servidor em `X-Request-ID`, correlacionável aos logs sem registrar cabeçalhos de autenticação, parâmetros de consulta ou corpo.
 
 ## Desenvolvimento local
 
@@ -48,7 +48,7 @@ python -m pytest -q -s
 python -m compileall -q app migrations
 ```
 
-A suíte usa dados sintéticos e executa SQLite. Defina `RM_TEST_POSTGRES_URL` para incluir PostgreSQL. Use um banco descartável e exclusivo com nome terminado em `_test`. A suíte reverte e reaplica as migrações entre testes. A massa XLSX de 14 a 20 MB é gerada no teste e descartada. Confira o [CHANGELOG](CHANGELOG.md).
+A suíte usa dados sintéticos e executa SQLite. Defina `RM_TEST_POSTGRES_URL` para incluir PostgreSQL. Use um banco descartável e exclusivo em loopback (localhost, 127.0.0.1 ou ::1), com nome terminado em `_test`. A suíte reverte e reaplica as migrações entre testes. A massa XLSX de 14 a 20 MB é gerada no teste e descartada. Confira o [CHANGELOG](CHANGELOG.md).
 
 Software proprietário. Consulte [LICENSE](LICENSE).
 

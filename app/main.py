@@ -2,6 +2,7 @@ import logging
 import time
 import threading
 from collections import Counter
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -38,20 +39,31 @@ def create_app(settings=None, engine=None):
         CORSMiddleware, allow_origins=list(settings.origins),
         allow_methods=["GET", "POST", "PATCH", "PUT"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
-        expose_headers=["X-RM-Account-Denied", "Retry-After"],
+        expose_headers=["X-RM-Account-Denied", "Retry-After", "X-Request-ID"],
     )
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
         started = time.monotonic()
+        # Never trust or log an identifier supplied by an external client.
+        request_id = uuid4().hex
+        request.state.request_id = request_id
         try:
             response = await call_next(request)
         except Exception:
             with metrics_lock:
                 metrics["requests"] += 1
                 metrics["server_errors"] += 1
-            logger.error("unhandled_request_error route=%s", getattr(request.scope.get("route"), "path", "unmatched"))
-            return JSONResponse({"detail":"Erro interno. Tente novamente."},500,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+            logger.error("unhandled_request_error request_id=%s route=%s", request_id, getattr(request.scope.get("route"), "path", "unmatched"))
+            duration_ms = (time.monotonic() - started) * 1000
+            with metrics_lock:
+                metrics["duration_ms"] += duration_ms
+                metrics["slow_requests"] += int(duration_ms >= 5000)
+            headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Request-ID": request_id}
+            origin = request.headers.get("origin")
+            if origin in settings.origins:
+                headers.update({"Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "X-Request-ID", "Vary": "Origin"})
+            return JSONResponse({"detail": "Erro interno. Tente novamente."}, 500, headers=headers)
         duration_ms = (time.monotonic() - started) * 1000
         with metrics_lock:
             metrics["requests"] += 1
@@ -60,10 +72,11 @@ def create_app(settings=None, engine=None):
             metrics["client_errors"] += int(400 <= response.status_code < 500)
             metrics["rate_limited"] += int(response.status_code == 429)
             metrics["slow_requests"] += int(duration_ms >= 5000)
+        response.headers["X-Request-ID"] = request_id
         route = request.scope.get("route")
         logger.info(
-            "http_request route=%s method=%s status=%d duration_ms=%.1f",
-            getattr(route, "path", "unmatched"), request.method, response.status_code,
+            "http_request request_id=%s route=%s method=%s status=%d duration_ms=%.1f",
+            request_id, getattr(route, "path", "unmatched"), request.method, response.status_code,
             (time.monotonic() - started) * 1000,
         )
         return response
