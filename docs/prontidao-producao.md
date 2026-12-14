@@ -36,3 +36,7 @@
 6. Não fechar issues nem publicar dados corporativos com base apenas em CI ou build verde.
 
 Nenhum percentual de prontidão operacional deve ser inferido da quantidade de testes. Cada critério de aceite precisa de evidência rastreável.
+
+## Fase 3: RC1 em revisão
+
+A integração da fase 2 foi aprovada nos commits a4356ad (frontend) e d15a876 (backend). As novas revisões acrescentam pré-validação de ZIP, limites de recursos, testes de concorrência e migration 0013, proteção de evidências oficiais e um script de recuperação cifrada. Veja [runbook RC1](rc1-publicacao.md). Resultados finais devem ser conferidos nas CIs das PRs #41 frontend e #30 backend; não confundir aprovação anterior com a revisão nova. Nenhuma migration hospedada, merge ou publicação autorizada.

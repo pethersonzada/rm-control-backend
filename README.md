@@ -122,3 +122,7 @@ O CI ensaia pg_dump e pg_restore em bancos PostgreSQL descartáveis distintos, c
 ### Restrições RC1
 
 As cópias institucionais recusam arquivos assinados, macros, vínculos externos, partes ativas, caminhos ambíguos e compressão excessiva; limite de 48 MB descompactados e 16 MB por parte, 250 mil células e mil mesclagens. Importações históricas preservam os limites existentes e verificam nomes, duplicidades e taxa de compressão. A aceitação de modelos reais continua pendente. Reabertura de recebimento terminal exige motivo.
+
+## Publicação RC1 e recuperação
+
+Consulte [runbook](docs/rc1-publicacao.md) para backup cifrado, restauração isolada, Firebase e ordem de publicação. Os limites de armazenamento, versões e documentos são configuráveis dentro dos tetos documentados; não altere o ambiente hospedado sem aprovação.

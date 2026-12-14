@@ -16,7 +16,7 @@ from defusedxml.common import DefusedXmlException
 from app.config import store_key
 from app.spreadsheet import normalize
 from app.services.consolidation import NS, REL, SHEET
-from app.services.xlsx_archive import validate_parts
+from app.services.xlsx_archive import validate_parts, validate_institutional_content
 from openpyxl.utils.cell import range_boundaries
 
 FORM = "Doc_Divergências de Recebimento"
@@ -54,10 +54,7 @@ class Template:
     def __init__(self, source, sheet):
         self.source = source
         self.parts = validate_parts(source,max_total=48_000_000,max_part=16_000_000,institutional=True)
-        for name in source.namelist():
-            if name.lower().endswith(".rels") and any(
-                    rel.get("TargetMode","").lower()=="external" for rel in ET.fromstring(source.read(name))):
-                raise ValueError("Modelo com relacionamentos externos não suportado.")
+        validate_institutional_content(source)
         self.book = ET.fromstring(source.read("xl/workbook.xml"))
         tab = next((s for s in self.book.findall(".//"+NS+"sheet")
                     if s.get("name")==sheet and s.get("state","visible")=="visible"), None)

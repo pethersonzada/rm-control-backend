@@ -47,3 +47,19 @@ def test_corrupt_registered_model_is_rejected(workspace):
     assert register(client,source=b"broken").status_code==422
     source=extend(fixture(True),"xl/worksheets/extra.xml",b"A"*2_000_000)
     assert register(client,"divergencia",source=source.getvalue()).status_code==422
+
+
+def test_active_formula_rejected_and_local_formula_preserved():
+    from app.services.institutional import SHEET
+    source=fixture()
+    with ZipFile(source) as old,ZipFile(out:=BytesIO(),"w") as new:
+        for part in old.infolist():
+            data=old.read(part)
+            if part.filename.endswith("sheet1.xml"):
+                data=data.replace(b"<f>1+2</f>",b"<f>WEBSERVICE(&quot;https://example.invalid&quot;)</f>",1)
+            new.writestr(part,data)
+    with ZipFile(out) as archive:
+        with pytest.raises(ValueError,match="fórmula ativa"):
+            Template(archive,SHEET)
+    with ZipFile(fixture()) as archive:
+        assert Template(archive,SHEET).value("E8")=="3"

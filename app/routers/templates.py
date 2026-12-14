@@ -2,6 +2,7 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 import re
 from typing import Annotated, Literal
 from zipfile import ZipFile, BadZipFile
@@ -27,10 +28,19 @@ from app.services.memberships import lock_organization, reject_retired_code
 router = APIRouter(prefix="/templates")
 Kind = Literal["consolidacao","divergencia"]
 MAX_FILE = 5_000_000
-MAX_STORAGE = 30_000_000
+def bounded_setting(name,default,ceiling):
+    try:
+        value=int(os.getenv(name,str(default)))
+    except ValueError:
+        raise RuntimeError(f"Configuração inválida: {name}") from None
+    if not 1<=value<=ceiling:
+        raise RuntimeError(f"Configuração fora dos limites: {name}")
+    return value
+
+MAX_STORAGE = bounded_setting("RM_TEMPLATE_STORAGE_BYTES",30_000_000,100_000_000)
 MAX_CELLS = 50_000
-MAX_VERSIONS = 20
-MAX_DOCUMENTS = 200
+MAX_VERSIONS = bounded_setting("RM_TEMPLATE_MAX_VERSIONS",20,50)
+MAX_DOCUMENTS = bounded_setting("RM_TEMPLATE_MAX_DOCUMENTS",200,1000)
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 FORM_CELLS = {"E5","H5","E6","H6","E8","J8"} | {c+str(n) for n in range(11,23) for c in "CEHIJK"}
 

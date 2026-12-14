@@ -48,6 +48,29 @@ jobs:
           grep -Fx 'qa|2|000123|AGU. ANALISE|t' "$RUNNER_TEMP/rm_restore_test.txt"
           rm -f "$RUNNER_TEMP/rm-backup.dump" "$RUNNER_TEMP/rm_backup_test.txt" "$RUNNER_TEMP/rm_restore_test.txt"
           echo 'Backup e restauração sintéticos: íntegros.'
+      - name: Ensaiar backup cifrado e restauração pelo script operacional
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+        run: |
+          set -euo pipefail
+          umask 077
+          export GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/rm-gpg.XXXXXX")"
+          trap 'gpgconf --kill all || true; rm -rf "$GNUPGHOME" "$RUNNER_TEMP/rm-recovery-test" "$RUNNER_TEMP/rm-pg-bin"' EXIT
+          gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'RM CI Synthetic <qa@example.invalid>' rsa2048 encr 1d
+          fingerprint="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10;exit}')"
+          mkdir "$RUNNER_TEMP/rm-pg-bin"
+          printf '#!/bin/bash\nexec docker exec -i "$PG_CONTAINER" pg_dump -U postgres -d "$PGDATABASE" "$@"\n' > "$RUNNER_TEMP/rm-pg-bin/pg_dump"
+          printf '#!/bin/bash\nexec docker exec -i "$PG_CONTAINER" pg_restore -U postgres "$@"\n' > "$RUNNER_TEMP/rm-pg-bin/pg_restore"
+          chmod 700 "$RUNNER_TEMP/rm-pg-bin/"*
+          export PATH="$RUNNER_TEMP/rm-pg-bin:$PATH"
+          PGDATABASE=rm_backup_test python scripts/recovery.py backup "$RUNNER_TEMP/rm-recovery-test" --recipient "$fingerprint"
+          docker exec "$PG_CONTAINER" createdb -U postgres rm_encrypted_restore_test
+          PGDATABASE=rm_encrypted_restore_test python scripts/recovery.py restore "$RUNNER_TEMP/rm-recovery-test" --confirm-target rm_encrypted_restore_test
+          docker exec "$PG_CONTAINER" psql -U postgres -d rm_encrypted_restore_test -At -v ON_ERROR_STOP=1 -c "SELECT code FROM rm_occurrences;" | grep -Fx '000123'
+          # Refuse a second restore into a populated database.
+          if PGDATABASE=rm_encrypted_restore_test python scripts/recovery.py restore "$RUNNER_TEMP/rm-recovery-test" --confirm-target rm_encrypted_restore_test; then exit 1; fi
   dependency-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10

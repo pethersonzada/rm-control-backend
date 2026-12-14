@@ -8,7 +8,7 @@ from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 from app.config import store_key
 from app.spreadsheet import normalize
-from app.services.xlsx_archive import validate_parts
+from app.services.xlsx_archive import validate_parts, validate_institutional_content
 
 SHEET = "Consolidação_Chamados"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -40,10 +40,7 @@ def _update_statuses(file, records, row, plu):
     try:
         with ZipFile(file) as source:
             parts = validate_parts(source,max_total=48_000_000,max_part=16_000_000,institutional=True)
-            for name in source.namelist():
-                if name.lower().endswith(".rels") and any(
-                        rel.get("TargetMode","").lower()=="external" for rel in ET.fromstring(source.read(name))):
-                    raise ValueError("Modelo com relacionamentos externos não suportado.")
+            validate_institutional_content(source)
             book = ET.fromstring(source.read("xl/workbook.xml"))
             sheet = next((s for s in book.findall(".//"+NS+"sheet") if s.get("name")==SHEET and s.get("state","visible")=="visible"),None)
             if sheet is None:
