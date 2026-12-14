@@ -59,6 +59,8 @@ def test_upgrade_0012_to_0013_is_additive_and_preserves_legacy_contract(workspac
         before=c.execute(text("SELECT id,code,status,official_status FROM rm_occurrences")).all()
     command.upgrade(migration,"0013")
     command.check(migration)
+    # Reopen pooled connections after DDL on Alembic\'s separate connection.
+    engine.dispose()
     inspector=inspect(engine)
     if engine.dialect.name=="postgresql":
         assert {x["name"] for x in inspector.get_unique_constraints("rm_institutional_templates")}=={"uq_rm_template_version","uq_rm_template_content"}
@@ -84,3 +86,29 @@ def test_upgrade_0012_to_0013_is_additive_and_preserves_legacy_contract(workspac
         # Failed write rolls back without affecting the previous records.
         with engine.connect() as c:
             assert c.execute(text("SELECT count(*) FROM rm_occurrences")).scalar()==1
+
+
+
+def test_postgres_failed_migration_rolls_back_schema(workspace):
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import ProgrammingError
+    import pytest
+    _,engine=workspace
+    if engine.dialect.name!="postgresql":
+        pytest.skip("Transactional DDL guarantee is specific to PostgreSQL.")
+    migration=Config("alembic.ini")
+    command.downgrade(migration,"0012")
+    with engine.begin() as c:
+        c.execute(text("CREATE TABLE rm_institutional_documents (collision integer)"))
+    try:
+        with pytest.raises(ProgrammingError):
+            command.upgrade(migration,"0013")
+        engine.dispose()
+        assert not inspect(engine).has_table("rm_institutional_templates")
+        with engine.connect() as c:
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar()=="0012"
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DROP TABLE rm_institutional_documents"))
+        command.upgrade(migration,"0013")
+        command.check(migration)
