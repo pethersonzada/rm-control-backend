@@ -10,11 +10,14 @@ import re
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, BadZipFile
 
+from pydantic import BaseModel, ConfigDict, Field
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 from app.config import store_key
 from app.spreadsheet import normalize
 from app.services.consolidation import NS, REL, SHEET
+from app.services.xlsx_archive import validate_parts, validate_institutional_content
+from openpyxl.utils.cell import range_boundaries
 
 FORM = "Doc_Divergências de Recebimento"
 COLUMNS = dict(zip("ABCDGHIJKLP", (
@@ -30,15 +33,28 @@ FORM_ANCHORS = {"E2":"DIVERGÊNCIAS DE RECEBIMENTO", "B5":"Nº DA LOJA:",
                 "H10":"QTD. NOTA FISCAL", "I10":"QTD. CONFERIDA", "J10":"QTD.DIVERGENTE",
                 "K9":"VALOR DIVERGENTE"}
 
+class Quantities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: str = Field(max_length=80)
+    received: str = Field(max_length=80)
+    difference: str = Field(max_length=80)
+
+
+class DivergenceFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_name: str = Field(min_length=1,max_length=120)
+    manager: str = Field(max_length=120)
+    responsible: str = Field(max_length=120)
+    supplier: str = Field(max_length=200)
+    invoices: str = Field(max_length=200)
+    quantities: list[Quantities] = Field(max_length=12)
+
+
 class Template:
     def __init__(self, source, sheet):
         self.source = source
-        self.parts = source.infolist()
-        if (len(self.parts)>400 or len(set(source.namelist()))!=len(self.parts) or
-                sum(p.file_size for p in self.parts)>210_000_000 or
-                any(p.flag_bits & 1 or p.file_size>50_000_000 or "vbaproject" in p.filename.lower()
-                    or p.filename.lower().startswith("_xmlsignatures/") for p in self.parts)):
-            raise ValueError("Modelo excessivo, assinado ou não suportado.")
+        self.parts = validate_parts(source,max_total=48_000_000,max_part=16_000_000,institutional=True)
+        validate_institutional_content(source)
         self.book = ET.fromstring(source.read("xl/workbook.xml"))
         tab = next((s for s in self.book.findall(".//"+NS+"sheet")
                     if s.get("name")==sheet and s.get("state","visible")=="visible"), None)
@@ -56,13 +72,26 @@ class Template:
             self.strings = ["".join(t.text or "" for t in si.iter(NS+"t"))
                             for si in ET.fromstring(source.read("xl/sharedStrings.xml"))]
         self.root = ET.fromstring(self.xml)
-        self.cells = {c.get("r"):c for c in self.root.iter(NS+"c")}
+        cells=list(self.root.iter(NS+"c"))
+        if len(cells)>250_000 or any(not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}",c.get("r","")) for c in cells):
+            raise ValueError("Estrutura de células inválida ou excessiva.")
+        self.cells = {c.get("r"):c for c in cells}
+        if len(self.cells)!=len(cells):
+            raise ValueError("Células duplicadas no modelo.")
         self.raw = {m[1].decode():m for m in CELL.finditer(self.xml)}
         self.edits = {}
         self.merged = []
         for m in self.root.iter(NS+"mergeCell"):
-            a,b = m.get("ref").split(":")
+            ref=m.get("ref","")
+            if not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}:[A-Z]{1,3}[1-9][0-9]{0,6}",ref):
+                raise ValueError("Mesclagem inválida no modelo.")
+            left,top,right,bottom=range_boundaries(ref)
+            if left>right or top>bottom or right>16384 or bottom>1048576:
+                raise ValueError("Mesclagem inválida no modelo.")
+            a,b=ref.split(":")
             self.merged.append((a,b))
+            if len(self.merged)>1000:
+                raise ValueError("Modelo com excesso de mesclagens.")
         props = self.book.find(NS+"workbookPr")
         self.epoch = datetime(1904,1,1) if props is not None and props.get("date1904") in {"1","true"} else datetime(1899,12,30)
 
@@ -102,6 +131,8 @@ class Template:
         return True
 
     def set(self, ref, value):
+        if self.allowed is not None and ref not in self.allowed:
+            raise ValueError(f"Célula {ref} fora do mapa autorizado da versão.")
         if not self.editable(ref):
             raise ValueError(f"Célula {ref} ausente, mesclada ou calculada.")
         if value is None:
@@ -173,7 +204,8 @@ class Template:
         else:
             self.set(ref,value)
 
-    def begin(self):
+    def begin(self, allowed=None):
+        self.allowed=allowed
         self.numeric=set()
         return self
 
@@ -200,15 +232,27 @@ def get_blocks(rows):
             blocks.append({"range":key,"text":data})
     return blocks
 
-def consolidation(file, records, *, only_preview=False, expected=None):
+def check_layout(tab,kind):
+    if kind=="consolidacao":
+        if any(normalize(tab.value(c+"7"))!=normalize(label) for c,label in COLUMNS.items()):
+            raise ValueError("Cabeçalho institucional incompatível.")
+        for c,label in {"E":"DESCRIÇÃO PRODUTO","F":"CATEGORIA","M":"DATA RETORNO CD","N":"PRAZO X STATUS","O":"DIAS EM ABERTO"}.items():
+            if normalize(tab.value(c+"7"))!=normalize(label):
+                raise ValueError("Colunas calculadas incompatíveis.")
+    elif kind=="divergencia":
+        if any(normalize(tab.value(ref))!=normalize(label) for ref,label in FORM_ANCHORS.items()):
+            raise ValueError("Formulário institucional incompatível.")
+        if "FOR-" not in tab.value("J2") or "001" not in tab.value("J2"):
+            raise ValueError("Código do formulário incompatível.")
+    else:
+        raise ValueError("Tipo de modelo não suportado.")
+
+
+def consolidation(file, records, *, only_preview=False, expected=None, allowed=None):
     try:
         with ZipFile(file) as z:
-            tab=Template(z,SHEET).begin()
-            if any(normalize(tab.value(c+"7"))!=normalize(label) for c,label in COLUMNS.items()):
-                raise ValueError("Cabeçalho institucional incompatível.")
-            for c,label in {"E":"DESCRIÇÃO PRODUTO","F":"CATEGORIA","M":"DATA RETORNO CD","N":"PRAZO X STATUS","O":"DIAS EM ABERTO"}.items():
-                if normalize(tab.value(c+"7"))!=normalize(label):
-                    raise ValueError("Colunas calculadas incompatíveis.")
+            tab=Template(z,SHEET).begin(allowed)
+            check_layout(tab,"consolidacao")
             lookup={}
             for record in records:
                 if record.items and normalize(record.status)!="DESCONHECIDO":
@@ -307,14 +351,11 @@ def consolidation(file, records, *, only_preview=False, expected=None):
     except (BadZipFile, KeyError, ET.ParseError, DefusedXmlException, OSError):
         raise ValueError("Modelo XLSX incompatível.") from None
 
-def divergence(file, record, details, page=1):
+def divergence(file, record, details, page=1, *, allowed=None):
     try:
         with ZipFile(file) as z:
-            tab=Template(z,FORM).begin()
-            if any(normalize(tab.value(ref))!=normalize(label) for ref,label in FORM_ANCHORS.items()):
-                raise ValueError("Formulário institucional incompatível.")
-            if "FOR-" not in tab.value("J2") or "001" not in tab.value("J2"):
-                raise ValueError("Código do formulário incompatível.")
+            tab=Template(z,FORM).begin(allowed)
+            check_layout(tab,"divergencia")
             start=(page-1)*12
             items=record.items[start:start+12]
             if page<1 or not items:

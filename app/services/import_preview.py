@@ -85,10 +85,18 @@ def reliable_newer(old, incoming):
 
 
 def stale_status(old, incoming):
-    if old is None or normalize(incoming.status) in {"DESCONHECIDO", normalize(old.status)}:
+    if old is None or normalize(incoming.status)=="DESCONHECIDO":
         return False
-    if normalize(old.status) in TERMINAL:
-        return normalize(incoming.status) not in TERMINAL or not reliable_newer(old, incoming)
+    official = old.official_status
+    previous = normalize(official or old.status)
+    proposed = normalize(incoming.status)
+    if proposed==previous:
+        return False
+    if previous in TERMINAL:
+        return proposed not in TERMINAL or not reliable_newer(old,incoming)
+    # An undated historical spreadsheet cannot replace a confirmed official state.
+    if old.official_status and incoming.source=="spreadsheet":
+        return True
     return False
 
 
@@ -210,7 +218,7 @@ def compare_preview(engine, principal, result):
                     or record.source == "native" or (old and old.source == "native"))
         seen.add(key)
         if (old and old.official_status and old.status != old.official_status
-                and record.source=="clipboard" and record.status!="DESCONHECIDO"):
+                and record.status!="DESCONHECIDO"):
             effective=effective.model_copy(update={"status":old.status})
         if conflict:
             state = "conflicts"
