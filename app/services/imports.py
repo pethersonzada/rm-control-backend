@@ -92,7 +92,7 @@ def confirm(engine, principal, records, key=None):
             except ValueError as error:
                 raise HTTPException(409, str(error)) from None
             if (previous and previous.official_status and previous.status != previous.official_status
-                    and record.source=="clipboard" and record.status!="DESCONHECIDO"):
+                    and record.status!="DESCONHECIDO"):
                 effective=effective.model_copy(update={"status":previous.status})
             occurrences.merge(row, effective)
             current = occurrences.serialize(row)

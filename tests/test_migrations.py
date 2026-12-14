@@ -60,7 +60,14 @@ def test_upgrade_0012_to_0013_is_additive_and_preserves_legacy_contract(workspac
     command.upgrade(migration,"0013")
     command.check(migration)
     inspector=inspect(engine)
-    assert {x["name"] for x in inspector.get_unique_constraints("rm_institutional_templates")}=={"uq_rm_template_version","uq_rm_template_content"}
+    if engine.dialect.name=="postgresql":
+        assert {x["name"] for x in inspector.get_unique_constraints("rm_institutional_templates")}=={"uq_rm_template_version","uq_rm_template_content"}
+    else:
+        # SQLite reflection may omit named constraints; inspect the actual unique indexes.
+        with engine.connect() as c:
+            indexes=c.execute(text("PRAGMA index_list('rm_institutional_templates')")).all()
+            columns={tuple(i[2] for i in c.execute(text("PRAGMA index_info('"+index[1]+"')"))) for index in indexes if index[2]}
+        assert {("organization","store","kind","version"),("organization","store","kind","sha256","policy_hash")} <= columns
     assert inspector.get_foreign_keys("rm_institutional_documents")[0]["referred_table"]=="rm_institutional_templates"
     with engine.begin() as c:
         assert c.execute(text("SELECT id,code,status,official_status FROM rm_occurrences")).all()==before

@@ -218,7 +218,7 @@ def compare_preview(engine, principal, result):
                     or record.source == "native" or (old and old.source == "native"))
         seen.add(key)
         if (old and old.official_status and old.status != old.official_status
-                and record.source=="clipboard" and record.status!="DESCONHECIDO"):
+                and record.status!="DESCONHECIDO"):
             effective=effective.model_copy(update={"status":old.status})
         if conflict:
             state = "conflicts"
