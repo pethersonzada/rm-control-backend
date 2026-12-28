@@ -173,3 +173,29 @@ def test_request_correlation_and_redaction(workspace, caplog):
     denied = client.get("/qa-failure", headers={**headers(), "Origin": "https://denied.example.invalid"})
     assert denied.status_code == 500
     assert "Access-Control-Allow-Origin" not in denied.headers
+
+
+def test_streamed_body_limit_without_content_length(workspace):
+    """Chunked uploads must fail closed with 413, never an internal 500."""
+    client,_=workspace
+    def chunks():
+        for _ in range(5):
+            yield b"x"*4096
+    response=client.post("/receipts",content=chunks(),headers={
+        **headers(),"Content-Type":"application/json","Transfer-Encoding":"chunked",
+    })
+    assert response.status_code==413
+    assert response.json()["detail"]=="Tamanho máximo da requisição excedido."
+    assert response.headers["cache-control"]=="no-store"
+    assert response.headers["x-content-type-options"]=="nosniff"
+    assert response.headers.get("x-request-id")
+    # The middleware must remain functional after rejecting a streaming body.
+    assert client.get("/ready").status_code==200
+
+
+def test_declared_body_limit_still_rejected_before_reading(workspace):
+    client,_=workspace
+    response=client.post("/receipts",content=b"x",headers={
+        **headers(),"Content-Type":"application/json","Content-Length":"20000",
+    })
+    assert response.status_code==413

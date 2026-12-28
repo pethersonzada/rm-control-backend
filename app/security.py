@@ -166,7 +166,14 @@ class RequestLimits:
                     scope, receive, secure_send,
                 )
         else:
-            await self.app(scope, limited_receive, secure_send)
+            try:
+                await self.app(scope, limited_receive, secure_send)
+            except HTTPException as error:
+                # A chunked request can exceed the limit without Content-Length.
+                # Return 413 rather than leaking an unhandled ASGI exception as 500.
+                await JSONResponse({"detail": error.detail}, error.status_code, headers=error.headers)(
+                    scope, receive, secure_send,
+                )
 
 
 def current_identity(request: Request) -> Identity:

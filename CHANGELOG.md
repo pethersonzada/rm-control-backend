@@ -41,3 +41,5 @@
 - Validação preventiva de arquivos XLSX e OOXML, testes de emissão concorrente e prévia desatualizada.
 - Teste específico da atualização 0012–0013 com dados preexistentes e verificação de constraints.
 - Proteção de situação oficial contra regressões de importação e correções auditáveis de recebimentos.
+
+- Corrige limite de corpo HTTP para requisições transmitidas sem Content-Length: resposta 413 consistente, sem 500 por exceção ASGI.
