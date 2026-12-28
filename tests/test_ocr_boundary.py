@@ -85,3 +85,23 @@ def test_ocr_redacts_cpf_like_numbers_from_transcription(monkeypatch):
     result = read_image(image_file())
     assert result["text"] == "CPF [omitido] and item 000123"
     assert "123.456.789-01" not in str(result)
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        ((32, 24), (96, 72)),
+        ((800, 750), (2400, 2250)),
+        ((1000, 1000), (2000, 2000)),
+        ((2000, 1000), (4000, 2000)),
+        ((3000, 2000), (3000, 2000)),
+    ],
+)
+def test_ocr_upscale_never_exceeds_six_megapixels(monkeypatch, size, expected):
+    def run(args, *, input, capture_output, timeout, check):
+        with Image.open(BytesIO(input)) as normalized:
+            assert normalized.size == expected
+            assert normalized.width * normalized.height <= 6_000_000
+        return SimpleNamespace(stdout=b"")
+    monkeypatch.setattr("app.services.ocr.subprocess.run", run)
+    assert read_image(image_file(size=size)) == {"text": "", "approvals": []}
