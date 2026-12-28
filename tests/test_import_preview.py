@@ -1,3 +1,5 @@
+from sqlalchemy import func, select
+from app.models import AuditEvent
 from app.parser import parse
 from conftest import headers
 from test_api import RECORD
@@ -52,6 +54,26 @@ def test_preview_classification_and_details(workspace):
     assert preview(DETAIL,target_code="90001").status_code == 409
     assert preview(DETAIL,target_code="90001",target_store="9").status_code == 403
     assert preview(DETAIL.replace("123\nNº BDV","999\nNº BDV"),target_code="90001",target_store="2").json()["blocked"]
+
+
+def test_preview_snapshot_rejects_concurrent_change_without_overwriting(workspace):
+    client, engine = workspace
+    auth = headers()
+    preview = client.post("/imports/preview", json={"text": TABLE}, headers=auth)
+    assert preview.status_code == 200
+    records = preview.json()["records"]
+    assert all(record["expected_snapshot"] == "absent" for record in records)
+    # Another operator creates one of the records after this preview.
+    concurrent = {**records[0], "status": "APROVADO"}
+    concurrent.pop("expected_snapshot")
+    assert client.post("/imports/confirm", json=[concurrent], headers=auth).status_code == 200
+    stale = client.post("/imports/confirm", json=records, headers=auth)
+    assert stale.status_code == 409
+    saved = client.get("/occurrences", headers=auth).json()["records"]
+    assert len(saved) == 1
+    assert saved[0]["status"] == "APROVADO"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 1
 
 
 def test_historical_status_reconciliation_preserves_signed_values(workspace):
