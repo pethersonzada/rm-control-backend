@@ -90,6 +90,21 @@ def test_import_update_audit_and_rollback(workspace):
         assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 2
 
 
+def test_import_retry_after_lost_response_is_idempotent(workspace):
+    """Simulate a committed request whose HTTP response never reaches the client."""
+    client, engine = workspace
+    request_headers = {**headers(), "Idempotency-Key": "lost-response-synthetic"}
+    # The first request commits, but the caller deliberately discards its response.
+    client.post("/imports/confirm", json=[RECORD], headers=request_headers)
+    retry = client.post("/imports/confirm", json=[RECORD], headers=request_headers)
+    assert retry.status_code == 200
+    assert retry.json() == {"saved": 1, "replayed": True}
+    records = client.get("/occurrences", headers=headers()).json()["records"]
+    assert len(records) == 1 and records[0]["code"] == RECORD["code"]
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 1
+
+
 def test_concurrent_import_same_scope(workspace):
     client, engine = workspace
     with ThreadPoolExecutor(max_workers=2) as executor:
