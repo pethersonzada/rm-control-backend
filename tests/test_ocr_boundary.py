@@ -56,3 +56,32 @@ def test_ocr_unavailable_does_not_expose_traceback(monkeypatch):
         read_image(image_file())
     assert error.value.status_code == 503
     assert "local indisponível" in error.value.detail
+
+
+def test_ocr_rejects_invalid_image_without_running_tesseract(monkeypatch):
+    monkeypatch.setattr("app.services.ocr.subprocess.run", lambda *a, **kw: pytest.fail("OCR must not run"))
+    with pytest.raises(HTTPException) as error:
+        read_image(BytesIO(b"not an image"))
+    assert error.value.status_code == 422
+
+
+def test_ocr_rejects_multiframe_webp_before_conversion(monkeypatch):
+    monkeypatch.setattr("app.services.ocr.subprocess.run", lambda *a, **kw: pytest.fail("OCR must not run"))
+    frames = [Image.new("RGB", (32, 24), color) for color in ("red", "blue")]
+    stream = BytesIO()
+    frames[0].save(stream, format="WEBP", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    stream.seek(0)
+    with pytest.raises(HTTPException) as error:
+        read_image(stream)
+    assert error.value.status_code == 413
+
+
+def test_ocr_redacts_cpf_like_numbers_from_transcription(monkeypatch):
+    def run(args, *, input, capture_output, timeout, check):
+        if "tsv" in args:
+            return SimpleNamespace(stdout=b"level\\ttext\\tconf\\tleft\\ttop\\twidth\\theight\\n".replace(b"\\t", bytes([9])).replace(b"\\n", bytes([10])))
+        return SimpleNamespace(stdout=b"CPF 123.456.789-01 and item 000123")
+    monkeypatch.setattr("app.services.ocr.subprocess.run", run)
+    result = read_image(image_file())
+    assert result["text"] == "CPF [omitido] and item 000123"
+    assert "123.456.789-01" not in str(result)
