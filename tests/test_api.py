@@ -199,3 +199,33 @@ def test_declared_body_limit_still_rejected_before_reading(workspace):
         **headers(),"Content-Type":"application/json","Content-Length":"20000",
     })
     assert response.status_code==413
+
+
+def test_image_ocr_respects_import_concurrency_limit(workspace, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from app.services import ocr
+
+    client, _ = workspace
+    image = BytesIO()
+    Image.new("RGB", (20, 20), "white").save(image, format="PNG")
+    image_bytes = image.getvalue()
+    calls = []
+    monkeypatch.setattr(ocr, "read_image", lambda file: calls.append(file.read()) or {"text": "ok", "approvals": []})
+
+    limiter = client.app.state.limiter
+    assert limiter.imports.acquire(blocking=False)
+    assert limiter.imports.acquire(blocking=False)
+    try:
+        busy = client.post("/imports/image", headers=headers(), files={"file": ("test.png", image_bytes, "image/png")})
+        assert busy.status_code == 429
+        assert busy.headers["retry-after"] == "5"
+        assert calls == []
+    finally:
+        limiter.imports.release()
+        limiter.imports.release()
+
+    available = client.post("/imports/image", headers=headers(), files={"file": ("test.png", image_bytes, "image/png")})
+    assert available.status_code == 200
+    assert available.json() == {"text": "ok", "approvals": []}
+    assert calls == [image_bytes]

@@ -65,11 +65,14 @@ def confirm(
 
 
 @router.post("/image")
-def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
+def image_preview(principal: Writer, request: Request, file: Annotated[UploadFile, File()]):
     from app.services.ocr import read_image
     if not file.size or file.size > 5_000_000:
         raise HTTPException(413, "Envie uma imagem de até 5 MB.")
-    return read_image(file.file)
+    # OCR starts two Tesseract subprocesses. Share the bounded import pool
+    # so concurrent image requests cannot exhaust worker capacity.
+    with request.app.state.limiter.import_slot():
+        return read_image(file.file)
 
 
 @router.post("/consolidation/status")
