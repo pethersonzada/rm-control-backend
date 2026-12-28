@@ -155,3 +155,31 @@ def test_historical_status_reconciliation_rejects_different_quantity(workspace):
     assert client.post("/imports/confirm", headers=auth, json=[incoming]).status_code == 409
     record = client.get("/occurrences", headers=auth).json()["records"][0]
     assert record["status"] == "AGU. ANALISE"
+
+
+def test_confirm_replay_preserves_original_snapshot_after_success(workspace):
+    """A retry of a completed batch must not fail because its snapshot is now stale."""
+    client, engine = workspace
+    auth = {**headers(), "Idempotency-Key": "snapshot-replay-regression"}
+    preview = client.post("/imports/preview", json={"text": TABLE}, headers=auth)
+    assert preview.status_code == 200
+    records = preview.json()["records"]
+    assert all(record["expected_snapshot"] == "absent" for record in records)
+
+    first = client.post("/imports/confirm", json=records, headers=auth)
+    assert first.status_code == 200
+    assert first.json() == {"saved": len(records), "replayed": False}
+    with engine.connect() as connection:
+        audits_after_first = connection.scalar(select(func.count()).select_from(AuditEvent))
+
+    retry = client.post("/imports/confirm", json=records, headers=auth)
+    assert retry.status_code == 200
+    assert retry.json() == {"saved": len(records), "replayed": True}
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == audits_after_first
+
+    changed = [{**records[0], "reason": "OUTRO MOTIVO"}, *records[1:]]
+    conflict = client.post("/imports/confirm", json=changed, headers=auth)
+    assert conflict.status_code == 409
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == audits_after_first
