@@ -27,6 +27,24 @@ def test_tabular_clipboard():
     assert bad["blocked"] and bad["counts"]["invalid_rows"] == 1
 
 
+def test_tabular_clipboard_rejects_duplicate_headers_and_conflicting_rows():
+    lines = TABLE.splitlines()
+    duplicated_header = lines[0] + "\tPLU"
+    duplicate = parse("\n".join([duplicated_header, lines[1] + "\t000100"]))
+    assert duplicate["blocked"]
+    assert duplicate["records"] == []
+    assert "Cabeçalhos duplicados." in duplicate["warnings"]
+
+    # Same ticket/store with incompatible metadata must not silently overwrite.
+    conflicting = lines[1].replace("FALTA", "SOBRA")
+    result = parse("\n".join([lines[0], lines[1], conflicting]))
+    assert result["blocked"]
+    assert result["counts"]["invalid_rows"] == 1
+    assert len(result["records"]) == 1
+    assert result["records"][0]["reason"] == "FALTA"
+    assert any("Linha 3:" in warning for warning in result["warnings"])
+
+
 def test_preview_classification_and_details(workspace):
     client, _ = workspace
     auth = headers()
