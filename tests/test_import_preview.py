@@ -94,6 +94,27 @@ def test_preview_snapshot_rejects_concurrent_change_without_overwriting(workspac
         assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 1
 
 
+def test_preview_snapshot_rejects_update_after_concurrent_status_change(workspace):
+    client, engine = workspace
+    auth = headers()
+    assert client.post("/imports/confirm", json=[RECORD], headers=auth).status_code == 200
+    text = TABLE.replace("090001", "90001").splitlines()
+    # Preview an update of the existing ticket, with a different amount.
+    preview = client.post("/imports/preview", json={"text": "\n".join(text[:2])}, headers=auth)
+    assert preview.status_code == 200
+    record = preview.json()["records"][0]
+    assert record["expected_snapshot"] not in (None, "absent")
+    assert client.patch("/occurrences/90001/status?store=2",
+                        json={"status": "APROVADO", "expected_status": "AGU. ANALISE"},
+                        headers=auth).status_code == 200
+    stale = client.post("/imports/confirm", json=[record], headers=auth)
+    assert stale.status_code == 409
+    saved = client.get("/occurrences", headers=auth).json()["records"]
+    assert len(saved) == 1 and saved[0]["status"] == "APROVADO"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 2
+
+
 def test_historical_status_reconciliation_preserves_signed_values(workspace):
     client, _ = workspace
     auth = headers()
