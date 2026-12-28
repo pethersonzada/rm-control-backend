@@ -229,3 +229,37 @@ def test_image_ocr_respects_import_concurrency_limit(workspace, monkeypatch):
     assert available.status_code == 200
     assert available.json() == {"text": "ok", "approvals": []}
     assert calls == [image_bytes]
+
+
+def test_image_ocr_releases_import_slot_after_failure(workspace, monkeypatch):
+    from io import BytesIO
+    from fastapi import HTTPException
+    from PIL import Image
+    from app.services import ocr
+
+    client, _ = workspace
+    stream = BytesIO()
+    Image.new("RGB", (20, 20), "white").save(stream, format="PNG")
+    payload = stream.getvalue()
+    limiter = client.app.state.limiter
+    calls = []
+
+    def fail_then_succeed(file):
+        calls.append(file.read())
+        if len(calls) == 1:
+            raise HTTPException(503, "Leitura local indisponível.")
+        return {"text": "ok", "approvals": []}
+
+    monkeypatch.setattr(ocr, "read_image", fail_then_succeed)
+    # Leave only one slot available; the failed OCR must return it.
+    assert limiter.imports.acquire(blocking=False)
+    try:
+        files = lambda: {"file": ("test.png", payload, "image/png")}
+        first = client.post("/imports/image", headers=headers(), files=files())
+        assert first.status_code == 503
+        second = client.post("/imports/image", headers=headers(), files=files())
+        assert second.status_code == 200
+        assert second.json() == {"text": "ok", "approvals": []}
+        assert calls == [payload, payload]
+    finally:
+        limiter.imports.release()
