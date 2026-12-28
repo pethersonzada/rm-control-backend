@@ -25,7 +25,8 @@ def test_ocr_accepts_only_supported_raster_formats(monkeypatch, fmt):
         with Image.open(BytesIO(input)) as normalized:
             assert normalized.format == "PNG"
             assert normalized.mode == "RGB"
-        return SimpleNamespace(stdout=b"synthetic OCR\\n" if "tsv" not in args else b"level\\ttext\\tconf\\tleft\\ttop\\twidth\\theight\\n")
+        columns = bytes([9]).join([b"level", b"text", b"conf", b"left", b"top", b"width", b"height"]) + bytes([10])
+        return SimpleNamespace(stdout=b"synthetic OCR" if "tsv" not in args else columns)
     monkeypatch.setattr("app.services.ocr.subprocess.run", run)
     result = read_image(image_file(fmt))
     assert result == {"text": "synthetic OCR", "approvals": []}
