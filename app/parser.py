@@ -110,7 +110,7 @@ def parse(text: str, target_code: str | None = None, seed=None):
     """Parse one D-Supply copy or a batch of separately copied occurrence screens."""
     screens = re.split(r"(?m)^\\s*MAX\\s*$", text)
     if len(screens) > 2 and not target_code and seed is None:
-        parsed = [parse(screen) for screen in screens if HEADER.search(screen) or re.search(r"(?m)^\\s*Editar\\s*$", screen)]
+        parsed = [parse(screen) for screen in screens if re.search(HEADER.pattern, screen, re.MULTILINE) or re.search(r"(?m)^\\s*Editar\\s*$", screen)]
         if len(parsed) > 1:
             records, warnings, seen = [], [], set()
             blocked = False
