@@ -5,6 +5,7 @@ import re
 import unicodedata
 import zipfile
 from app.config import store_key
+from app.services.xlsx_archive import validate_parts
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from time import monotonic
@@ -82,7 +83,7 @@ def validate_archive(file):
         raise ValueError("O arquivo deve ter até 21 MB.")
     file.seek(0)
     with zipfile.ZipFile(file) as archive:
-        parts = archive.infolist()
+        parts = validate_parts(archive,max_total=MAX_UNPACKED,max_part=MAX_UNPACKED)
         names = {part.filename for part in parts}
         if len(parts) > 400 or len(names) != len(parts) or "[Content_Types].xml" not in names:
             raise ValueError("Estrutura XLSX inválida ou excessiva.")

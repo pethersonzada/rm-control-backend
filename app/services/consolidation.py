@@ -8,6 +8,7 @@ from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 from app.config import store_key
 from app.spreadsheet import normalize
+from app.services.xlsx_archive import validate_parts, validate_institutional_content
 
 SHEET = "Consolidação_Chamados"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -38,11 +39,8 @@ def _update_statuses(file, records, row, plu):
         raise ValueError("Confira a linha de destino e o PLU.")
     try:
         with ZipFile(file) as source:
-            parts = source.infolist()
-            if (len(parts)>400 or len(set(source.namelist()))!=len(parts) or sum(p.file_size for p in parts)>210_000_000 or
-                    any(p.flag_bits & 1 or p.file_size>50_000_000 or "vbaproject" in p.filename.lower() or
-                        p.filename.startswith("_xmlsignatures/") for p in parts)):
-                raise ValueError("Arquivo excessivo, assinado ou não suportado.")
+            parts = validate_parts(source,max_total=48_000_000,max_part=16_000_000,institutional=True)
+            validate_institutional_content(source)
             book = ET.fromstring(source.read("xl/workbook.xml"))
             sheet = next((s for s in book.findall(".//"+NS+"sheet") if s.get("name")==SHEET and s.get("state","visible")=="visible"),None)
             if sheet is None:

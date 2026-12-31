@@ -25,8 +25,10 @@ def workspace(request, tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'qa.db'}" if request.param == "sqlite" else os.getenv("RM_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("RM_TEST_POSTGRES_URL ausente")
-    if request.param == "postgres" and not (make_url(url).database or "").endswith("_test"):
-        pytest.fail("Use um banco descartável com nome terminado em _test.")
+    if request.param == "postgres":
+        parsed = make_url(url)
+        if parsed.host not in {"127.0.0.1", "localhost", "::1"} or not (parsed.database or "").endswith("_test"):
+            pytest.fail("Use PostgreSQL descartável em loopback com nome terminado em _test.")
     monkeypatch.setenv("DATABASE_URL", url)
     migration = Config("alembic.ini")
     if request.param == "postgres":

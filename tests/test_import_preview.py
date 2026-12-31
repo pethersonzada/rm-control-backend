@@ -1,3 +1,5 @@
+from sqlalchemy import func, select
+from app.models import AuditEvent
 from app.parser import parse
 from conftest import headers
 from test_api import RECORD
@@ -23,6 +25,24 @@ def test_tabular_clipboard():
     assert result["records"][1]["items"][0]["total"] is None
     bad = parse(TABLE + "\ninvalid\tbad")
     assert bad["blocked"] and bad["counts"]["invalid_rows"] == 1
+
+
+def test_tabular_clipboard_rejects_duplicate_headers_and_conflicting_rows():
+    lines = TABLE.splitlines()
+    duplicated_header = lines[0] + "\tPLU"
+    duplicate = parse("\n".join([duplicated_header, lines[1] + "\t000100"]))
+    assert duplicate["blocked"]
+    assert duplicate["records"] == []
+    assert "Cabeçalhos duplicados." in duplicate["warnings"]
+
+    # Same ticket/store with incompatible metadata must not silently overwrite.
+    conflicting = lines[1].replace("FALTA", "SOBRA")
+    result = parse("\n".join([lines[0], lines[1], conflicting]))
+    assert result["blocked"]
+    assert result["counts"]["invalid_rows"] == 1
+    assert len(result["records"]) == 1
+    assert result["records"][0]["reason"] == "FALTA"
+    assert any("Linha 3:" in warning for warning in result["warnings"])
 
 
 def test_preview_classification_and_details(workspace):
@@ -52,6 +72,47 @@ def test_preview_classification_and_details(workspace):
     assert preview(DETAIL,target_code="90001").status_code == 409
     assert preview(DETAIL,target_code="90001",target_store="9").status_code == 403
     assert preview(DETAIL.replace("123\nNº BDV","999\nNº BDV"),target_code="90001",target_store="2").json()["blocked"]
+
+
+def test_preview_snapshot_rejects_concurrent_change_without_overwriting(workspace):
+    client, engine = workspace
+    auth = headers()
+    preview = client.post("/imports/preview", json={"text": TABLE}, headers=auth)
+    assert preview.status_code == 200
+    records = preview.json()["records"]
+    assert all(record["expected_snapshot"] == "absent" for record in records)
+    # Another operator creates one of the records after this preview.
+    concurrent = {**records[0], "status": "APROVADO"}
+    concurrent.pop("expected_snapshot")
+    assert client.post("/imports/confirm", json=[concurrent], headers=auth).status_code == 200
+    stale = client.post("/imports/confirm", json=records, headers=auth)
+    assert stale.status_code == 409
+    saved = client.get("/occurrences", headers=auth).json()["records"]
+    assert len(saved) == 1
+    assert saved[0]["status"] == "APROVADO"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 1
+
+
+def test_preview_snapshot_rejects_update_after_concurrent_status_change(workspace):
+    client, engine = workspace
+    auth = headers()
+    assert client.post("/imports/confirm", json=[RECORD], headers=auth).status_code == 200
+    text = TABLE.replace("090001", "90001").splitlines()
+    # Preview an update of the existing ticket, with a different amount.
+    preview = client.post("/imports/preview", json={"text": "\n".join(text[:2])}, headers=auth)
+    assert preview.status_code == 200
+    record = preview.json()["records"][0]
+    assert record["expected_snapshot"] not in (None, "absent")
+    assert client.patch("/occurrences/90001/status?store=2",
+                        json={"status": "APROVADO", "expected_status": "AGU. ANALISE"},
+                        headers=auth).status_code == 200
+    stale = client.post("/imports/confirm", json=[record], headers=auth)
+    assert stale.status_code == 409
+    saved = client.get("/occurrences", headers=auth).json()["records"]
+    assert len(saved) == 1 and saved[0]["status"] == "APROVADO"
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == 2
 
 
 def test_historical_status_reconciliation_preserves_signed_values(workspace):
@@ -94,3 +155,31 @@ def test_historical_status_reconciliation_rejects_different_quantity(workspace):
     assert client.post("/imports/confirm", headers=auth, json=[incoming]).status_code == 409
     record = client.get("/occurrences", headers=auth).json()["records"][0]
     assert record["status"] == "AGU. ANALISE"
+
+
+def test_confirm_replay_preserves_original_snapshot_after_success(workspace):
+    """A retry of a completed batch must not fail because its snapshot is now stale."""
+    client, engine = workspace
+    auth = {**headers(), "Idempotency-Key": "snapshot-replay-regression"}
+    preview = client.post("/imports/preview", json={"text": TABLE}, headers=auth)
+    assert preview.status_code == 200
+    records = preview.json()["records"]
+    assert all(record["expected_snapshot"] == "absent" for record in records)
+
+    first = client.post("/imports/confirm", json=records, headers=auth)
+    assert first.status_code == 200
+    assert first.json() == {"saved": len(records), "replayed": False}
+    with engine.connect() as connection:
+        audits_after_first = connection.scalar(select(func.count()).select_from(AuditEvent))
+
+    retry = client.post("/imports/confirm", json=records, headers=auth)
+    assert retry.status_code == 200
+    assert retry.json() == {"saved": len(records), "replayed": True}
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == audits_after_first
+
+    changed = [{**records[0], "reason": "OUTRO MOTIVO"}, *records[1:]]
+    conflict = client.post("/imports/confirm", json=changed, headers=auth)
+    assert conflict.status_code == 409
+    with engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(AuditEvent)) == audits_after_first

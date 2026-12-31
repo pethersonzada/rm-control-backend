@@ -37,3 +37,16 @@ def test_manual_status_does_not_change_official_status(workspace):
     record=client.get("/occurrences",headers=auth).json()["records"][0]
     assert record["status"]=="APROVADO"
     assert record["official_status"]=="AGU. ANALISE"
+
+
+def test_internal_tracking_cannot_hide_regression_of_official_state(workspace):
+    client,_=workspace
+    auth=headers()
+    official={**RECORD,"status":"FINALIZADO","approved_at":"10/01/2026 10:00:00"}
+    assert client.post("/imports/confirm",headers=auth,json=[official]).status_code==200
+    path="/occurrences/"+RECORD["code"]+"/status?store=2"
+    assert client.patch(path,headers=auth,json={"status":"APROVADO","expected_status":"FINALIZADO"}).status_code==200
+    assert client.post("/imports/confirm",headers=auth,json=[{**RECORD,"status":"APROVADO","approved_at":None}]).status_code==409
+    assert client.post("/imports/confirm",headers=auth,json=[official]).status_code==200
+    record=client.get("/occurrences",headers=auth).json()["records"][0]
+    assert record["status"]=="APROVADO" and record["official_status"]=="FINALIZADO"

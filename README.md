@@ -4,7 +4,7 @@ API proprietária de importação e gestão de ocorrências logísticas.
 
 ## Ambientes e saúde
 
-`GET /health` retorna 200 quando o servidor está ativo. `GET /ready` retorna 200 após habilitar a operação e aplicar as migrações. Na Vercel esta aplicação é desativada para operação e só a saúde está disponível para a demo. O projeto público não compartilha persistência com o operacional. A API responde 503 quando a configuração ou o banco não está disponível.
+`GET /health` retorna 200 quando o servidor está ativo. `GET /ready` retorna 200 após habilitar a operação e aplicar as migrações. Na Vercel esta aplicação é desativada para operação e só a saúde está disponível para a demo. O projeto público não compartilha persistência com o operacional. A API responde 503 quando a configuração ou o banco não está disponível. Cada requisição recebe um identificador opaco gerado pelo servidor em `X-Request-ID`, correlacionável aos logs sem registrar cabeçalhos de autenticação, parâmetros de consulta ou corpo.
 
 ## Desenvolvimento local
 
@@ -48,7 +48,7 @@ python -m pytest -q -s
 python -m compileall -q app migrations
 ```
 
-A suíte usa dados sintéticos e executa SQLite. Defina `RM_TEST_POSTGRES_URL` para incluir PostgreSQL. Use um banco descartável e exclusivo com nome terminado em `_test`. A suíte reverte e reaplica as migrações entre testes. A massa XLSX de 14 a 20 MB é gerada no teste e descartada. Confira o [CHANGELOG](CHANGELOG.md).
+A suíte usa dados sintéticos e executa SQLite. Defina `RM_TEST_POSTGRES_URL` para incluir PostgreSQL. Use um banco descartável e exclusivo em loopback (localhost, 127.0.0.1 ou ::1), com nome terminado em `_test`. A suíte reverte e reaplica as migrações entre testes. A massa XLSX de 14 a 20 MB é gerada no teste e descartada. Confira o [CHANGELOG](CHANGELOG.md).
 
 Software proprietário. Consulte [LICENSE](LICENSE).
 
@@ -108,3 +108,21 @@ Consulte [arquitetura](ARCHITECTURE.md), [regras operacionais](BUSINESS_RULES.md
 A análise de consolidação recebe uma cópia XLSX e retorna os intervalos exatos e um fingerprint; a geração revalida os dados e só escreve nas linhas pré-formatadas. A emissão de divergências preenche a aba institucional original (12 itens por página), preservando as demais partes do documento. A exportação PDF deve ser feita pela impressão do Excel, após conferência; não há conversor de PDF validado no servidor. Os modelos e prints enviados são temporários e não devem ser commitados.
 
 A migration 0012 adiciona status oficial e decisão oficial por item como campos independentes. Cores de prints são evidências candidatas; a confirmação exige escolha de loja/chamado, associação única do PLU e revisão de conflitos, registrada em auditoria. Os dados antigos não são retroativamente classificados sem evidência. O comando de inicialização do Render aplica as migrations pendentes antes de iniciar a API; confirme o ambiente e a versão de Alembic antes de operar.
+
+### Recebimento diário e recuperação
+
+`GET /receipts` aceita `from_day` (até 93 dias incluindo `day`), `supplier`, `checker` e retorna contagens do recorte completo, não apenas da página. `GET /receipts/{id}/history?store=...` retorna auditoria paginada e restrita ao escopo. O cancelamento exige motivo, mantém revisão e histórico. Horários programado/início e motivo do atraso são opcionais, sem inferência de duração ou alteração de dados anteriores. O Excel gerencial aceita os mesmos filtros e acrescenta essas colunas ao final.
+
+O CI ensaia pg_dump e pg_restore em bancos PostgreSQL descartáveis distintos, com comparação de versão Alembic e registro sintético. Não publica dumps. Em ambiente autorizado, manter backup cifrado fora da infraestrutura de origem e testar restauração em destino isolado, definir retenção/RPO/RTO com o responsável e documentar rollback de aplicação compatível com o schema. Nunca reverter migrations destrutivas em banco hospedado.
+
+### Modelos institucionais versionados (revisão de homologação)
+
+`POST /templates` cadastra um XLSX por loja e tipo (`consolidacao` ou `divergencia`) com nome e lista JSON de intervalos explícitos. Somente admin no escopo pode cadastrar; versões são imutáveis e reenvio de bytes/mapa iguais é idempotente. `GET /templates?store=...` lista versões; `POST /templates/{id}/preview` recebe seleção explícita de códigos internos, e `/generate` exige o fingerprint da prévia. Divergência usa os mesmos campos do formulário atual. Documentos gerados são recuperáveis em `/templates/{id}/documents` e `/templates/{id}/documents/{document_id}/xlsx`, com escopo da loja, hash e snapshots. Não há PDF. Mantém-se a triagem oficial separada para atualização de situações. O original e a cópia ficam em armazenamento privado do banco; limites de revisão: 5 MB/arquivo, 20 versões por tipo/loja, 200 documentos e 30 MB agregados por organização, sem expurgo automático. Mapas reais, vínculos externos legítimos, assinaturas digitais e capacidade/retenção precisam de validação do proprietário; modelos assinados ou com conteúdo ativo/externo são rejeitados. Migration 0013 só deve ser aplicada em ambiente remoto após aprovação.
+
+### Restrições RC1
+
+As cópias institucionais recusam arquivos assinados, macros, vínculos externos, partes ativas, caminhos ambíguos e compressão excessiva; limite de 48 MB descompactados e 16 MB por parte, 250 mil células e mil mesclagens. Importações históricas preservam os limites existentes e verificam nomes, duplicidades e taxa de compressão. A aceitação de modelos reais continua pendente. Reabertura de recebimento terminal exige motivo.
+
+## Publicação RC1 e recuperação
+
+Consulte [runbook](docs/rc1-publicacao.md) para backup cifrado, restauração isolada, Firebase e ordem de publicação. Os limites de armazenamento, versões e documentos são configuráveis dentro dos tetos documentados; não altere o ambiente hospedado sem aprovação.

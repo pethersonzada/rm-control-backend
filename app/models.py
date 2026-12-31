@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, UniqueConstraint, false, func,
+    BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, UniqueConstraint, false, func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
@@ -350,3 +350,36 @@ class DailyAudit(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True),server_default=func.now())
     previous: Mapped[dict | None] = mapped_column(JSON)
     current: Mapped[dict] = mapped_column(JSON)
+
+
+class InstitutionalTemplate(Base):
+    __tablename__ = "rm_institutional_templates"
+    __table_args__ = (
+        UniqueConstraint("organization","store","kind","version",name="uq_rm_template_version"),
+        UniqueConstraint("organization","store","kind","sha256","policy_hash",name="uq_rm_template_content"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization: Mapped[str] = mapped_column(String(80))
+    store: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30))
+    version: Mapped[int] = mapped_column(Integer)
+    label: Mapped[str] = mapped_column(String(120))
+    sha256: Mapped[str] = mapped_column(String(64))
+    policy_hash: Mapped[str] = mapped_column(String(64))
+    ranges: Mapped[list[str]] = mapped_column(JSON)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class InstitutionalDocument(Base):
+    __tablename__ = "rm_institutional_documents"
+    __table_args__ = (UniqueConstraint("template_id","fingerprint",name="uq_rm_document_fingerprint"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("rm_institutional_templates.id"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64))
+    records: Mapped[list[dict]] = mapped_column(JSON)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    actor: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),server_default=func.now())

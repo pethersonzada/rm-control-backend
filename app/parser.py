@@ -107,6 +107,28 @@ def parse_list(text: str):
 
 
 def parse(text: str, target_code: str | None = None, seed=None):
+    """Parse one D-Supply copy or a batch of separately copied occurrence screens."""
+    screens = re.split(r"(?m)^\\s*MAX\\s*$", text)
+    if len(screens) > 2 and not target_code and seed is None:
+        parsed = [parse(screen) for screen in screens if re.search(HEADER.pattern, screen, re.MULTILINE) or re.search(r"(?m)^\\s*Editar\\s*$", screen)]
+        if len(parsed) > 1:
+            records, warnings, seen = [], [], set()
+            blocked = False
+            for batch in parsed:
+                blocked = blocked or batch.get("blocked", False)
+                warnings.extend(batch["warnings"])
+                for record in batch["records"]:
+                    key = (record["code"], store_key(record["destination"]))
+                    if key in seen:
+                        blocked = True
+                        warnings.append(f"Chamado {record['code']}: duplicado no lote.")
+                    seen.add(key)
+                    records.append(record)
+            return {"records": records, "warnings": warnings[:100], "blocked": blocked}
+    return parse_single(text, target_code, seed)
+
+
+def parse_single(text: str, target_code: str | None = None, seed=None):
     try:
         tabular = parse_tabular(text)
     except csv.Error:

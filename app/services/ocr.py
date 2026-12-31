@@ -66,7 +66,7 @@ def read_image(file):
             rgb=image.convert("RGB")
             # Small D-Supply screenshots have tiny labels. Upscale for OCR;
             # use the same coordinates on the resampled image for color evidence.
-            scale=3 if rgb.width*rgb.height<=1_000_000 else 2 if rgb.width*rgb.height<=2_000_000 else 1
+            scale=next(factor for factor in (3, 2, 1) if rgb.width*rgb.height*factor*factor<=6_000_000)
             if scale>1:
                 rgb=rgb.resize((rgb.width*scale,rgb.height*scale),Image.Resampling.LANCZOS)
             clean=io.BytesIO();rgb.save(clean,format="PNG")

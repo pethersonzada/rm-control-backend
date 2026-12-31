@@ -65,11 +65,14 @@ def confirm(
 
 
 @router.post("/image")
-def image_preview(principal: Writer, file: Annotated[UploadFile, File()]):
+def image_preview(principal: Writer, request: Request, file: Annotated[UploadFile, File()]):
     from app.services.ocr import read_image
     if not file.size or file.size > 5_000_000:
         raise HTTPException(413, "Envie uma imagem de até 5 MB.")
-    return read_image(file.file)
+    # OCR starts two Tesseract subprocesses. Share the bounded import pool
+    # so concurrent image requests cannot exhaust worker capacity.
+    with request.app.state.limiter.import_slot():
+        return read_image(file.file)
 
 
 @router.post("/consolidation/status")
@@ -176,27 +179,16 @@ def divergence_document(principal: Writer, file: Annotated[UploadFile, File()],
                         engine=Depends(database)):
     from sqlalchemy.orm import Session
     from fastapi.responses import Response
-    from pydantic import BaseModel, Field, ValidationError
+    from pydantic import ValidationError
     from app.security import require_store
     from app.repositories.occurrences import scoped, serialize
     from app.models import Occurrence
     from app.config import store_key
-    from app.services.institutional import divergence
-    class Quantities(BaseModel):
-        expected: str = Field(max_length=80)
-        received: str = Field(max_length=80)
-        difference: str = Field(max_length=80)
-    class Fields(BaseModel):
-        store_name: str = Field(min_length=1,max_length=120)
-        manager: str = Field(max_length=120)
-        responsible: str = Field(max_length=120)
-        supplier: str = Field(max_length=200)
-        invoices: str = Field(max_length=200)
-        quantities: list[Quantities] = Field(max_length=12)
+    from app.services.institutional import divergence, DivergenceFields
     require_store(principal,store)
     validate_institutional_file(file)
     try:
-        details=Fields.model_validate_json(payload).model_dump()
+        details=DivergenceFields.model_validate_json(payload).model_dump()
     except ValidationError:
         raise HTTPException(422,"Campos do formulário inválidos.") from None
     with Session(engine) as session:
