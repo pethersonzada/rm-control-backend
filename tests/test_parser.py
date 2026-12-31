@@ -42,3 +42,29 @@ def test_official_statuses_and_generation_invoice():
     record = parsed["records"][0]
     assert (record["status"], record["generation_invoice"], record["items"][0]["total"]) == ("FINALIZADO", "00091", "3.99")
     assert parse(listing.replace("FINALIZADO", "AGU. CONFERÊNCIA LOJA"))["records"][0]["status"] == "AGU. CONFERENCIA LOJA"
+
+
+def test_multiple_dsupply_screens_in_one_paste():
+    def screen(code, reason, load, plu):
+        return (
+            f"MAX\\nHome\\n{code}\\t998-CD FLV P\\t019-BEZERROS\\t{load}\\tManual\\n"
+            f"{reason}\\t31/12/2026 13:36:17\\nAGU. CONFERENCIA LOJA\\nEditar\\n"
+            f"Lojas\\n019-BEZERROS\\nCD Origem\\n998-CD FLV P\\n"
+            f"Nº Carga\\n{load}\\nNº BDV\\n119449\\nMotivo\\n{reason}\\n"
+            "COD. PRODUTO\\tDES. PRODUTO\\tEMBALAGEM\\tQUANTIDADE\\tVALOR UNITÁRIO\\tVALOR TOTAL\\n"
+            f"{plu}\\tPRODUTO FICTÍCIO\\tKG-1\\t18\\tR$ 18,39\\tR$ 331,00\\n"
+        )
+    result = parse(screen("65741", "SOBRA", "2051924", "17284") +
+                   screen("65744", "FALTA", "2051924", "15982"))
+    assert not result["blocked"], result["warnings"]
+    assert [record["code"] for record in result["records"]] == ["65741", "65744"]
+    assert [record["items"][0]["code"] for record in result["records"]] == ["17284", "15982"]
+    assert all(record["items"][0]["total"] == "331.00" for record in result["records"])
+
+
+def test_duplicate_dsupply_screen_blocks_batch():
+    screen = ("MAX\\n65741\\t998-CD FLV P\\t019-BEZERROS\\t2051924\\tManual\\n"
+              "SOBRA\\t31/12/2026 13:36:17\\nAGU. CONFERENCIA LOJA\\n")
+    result = parse(screen + screen)
+    assert result["blocked"]
+    assert any("duplicado no lote" in warning for warning in result["warnings"])
